@@ -1,0 +1,39 @@
+import { defineConfig, devices } from "@playwright/test";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const WEB_PORT = "3142";
+const API_PORT = "3143";
+const MEET_DATA_DIR = join(tmpdir(), `yac-meet-e2e-${process.pid}`);
+
+export default defineConfig({
+  testDir: "e2e",
+  workers: 1,
+  fullyParallel: false,
+  retries: 0,
+  timeout: 90_000,
+  use: {
+    baseURL: `http://127.0.0.1:${WEB_PORT}`,
+    trace: "retain-on-failure",
+    launchOptions: {
+      args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required"],
+    },
+  },
+  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 800 } } }],
+  webServer: [
+    {
+      command: "node server/index.js",
+      url: `http://127.0.0.1:${API_PORT}/api/health`,
+      env: { MEET_DATA_DIR, API_PORT },
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
+      command: "vite --config web/vite.config.js",
+      url: `http://127.0.0.1:${WEB_PORT}`,
+      env: { WEB_PORT, API_PORT },
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+  ],
+});
