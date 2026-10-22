@@ -467,7 +467,7 @@ export function view(room, viewerId) {
     waiting: mod ? [...room.participants.values()].filter((p) => p.state === "waiting").map((p) => ({ id: p.id, name: p.name })) : [],
     chat: room.chat
       .filter((m) => (m.to === null ? m.breakout === (me?.breakout ?? null) : m.from === viewerId || m.to === viewerId))
-      .map(({ breakout, ...m }) => m),
+      .map((m) => ({ id: m.id, from: m.from, fromName: m.fromName, to: m.to, toName: m.toName, text: m.text, ts: m.ts })),
     polls: room.polls.map((poll) => {
       const votes = Object.values(poll.votes);
       return {

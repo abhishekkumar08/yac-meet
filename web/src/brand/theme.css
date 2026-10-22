@@ -1,0 +1,50 @@
+/*
+ * yac meet palette over Kasumi's roles: a calm blue for actions.
+ * Scoped by class so the meeting room can force .dark on its own subtree.
+ * A named Kasumi palette, when chosen, wins.
+ */
+:root:not(.dark):not([data-palette]) {
+  --mw-canvas: 255 255 255;
+  --mw-surface: 255 255 255;
+  --mw-surface-subtle: 246 248 251;
+  --mw-surface-muted: 237 241 247;
+  --mw-fg: 20 27 41;
+  --mw-fg-muted: 80 92 112;
+  --mw-fg-subtle: 124 135 153;
+  --mw-line: 221 227 236;
+  --mw-line-muted: 234 238 245;
+  --mw-line-strong: 194 203 217;
+  --mw-accent: 47 91 211;
+  --mw-accent-hover: 36 74 182;
+  --mw-accent-subtle: 228 236 252;
+  --mw-accent-fg: 36 74 182;
+  --mw-fg-on-accent: 255 255 255;
+  --mw-focus: 47 91 211;
+  --mw-surface-inverse: 20 27 41;
+  --mw-scrim: 20 27 41;
+  --mw-ambient: none;
+  --mw-fg-inverse: 255 255 255;
+}
+
+.dark:not([data-palette]) {
+  --mw-canvas: 13 17 25;
+  --mw-surface: 24 29 40;
+  --mw-surface-subtle: 31 37 50;
+  --mw-surface-muted: 40 47 62;
+  --mw-fg: 236 240 247;
+  --mw-fg-muted: 170 180 196;
+  --mw-fg-subtle: 126 137 155;
+  --mw-line: 50 58 75;
+  --mw-line-muted: 38 45 59;
+  --mw-line-strong: 76 87 108;
+  --mw-accent: 132 167 255;
+  --mw-accent-hover: 163 190 255;
+  --mw-accent-subtle: 31 45 82;
+  --mw-accent-fg: 163 190 255;
+  --mw-fg-on-accent: 10 20 48;
+  --mw-focus: 132 167 255;
+  --mw-surface-inverse: 236 240 247;
+  --mw-scrim: 0 0 0;
+  --mw-ambient: none;
+  --mw-fg-inverse: 13 17 25;
+}

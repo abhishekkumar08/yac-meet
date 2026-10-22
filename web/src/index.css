@@ -1,0 +1,39 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+.ym-mirror {
+  transform: scaleX(-1);
+}
+
+.ym-speaking {
+  box-shadow: 0 0 0 3px rgb(var(--mw-accent));
+}
+
+@keyframes ym-float {
+  0% { transform: translateY(0) scale(0.6); opacity: 0; }
+  10% { transform: translateY(-20px) scale(1); opacity: 1; }
+  80% { opacity: 1; }
+  100% { transform: translateY(-60vh) scale(1.1); opacity: 0; }
+}
+
+.ym-reaction {
+  animation: ym-float 4s ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ym-reaction {
+    animation: none;
+  }
+}
+
+.ym-level {
+  transition: transform 120ms linear;
+  transform-origin: bottom;
+}

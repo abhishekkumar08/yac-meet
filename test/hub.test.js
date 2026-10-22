@@ -39,13 +39,15 @@ describe("joining over the socket", () => {
   });
 
   test("waiting room: guest waits, host gets a knock, admit lets them in", async () => {
-    const { host, guest } = await hostAndGuest({ waitingRoom: true });
+    const { m, host, guest } = await hostAndGuest({ waitingRoom: true });
     const waiting = await guest.next(isT("waiting"));
     const knock = await host.next(isT("event", (e) => e.kind === "knock"));
     assert.equal(knock.id, waiting.you);
     host.send({ t: "act", action: { type: "admit", id: waiting.you } });
     await guest.next(isT("event", (e) => e.kind === "admitted"));
     await guest.next(stateWith(2));
+    const info = await (await s.api(`/api/meetings/${m.code}`)).json();
+    assert.deepEqual([info.live, info.count, info.waitingRoom], [true, 2, true]);
     host.close();
     guest.close();
   });

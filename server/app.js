@@ -35,8 +35,8 @@ function readJson(req) {
 }
 
 function publicMeeting(m, hub) {
-  const count = hub.liveCount(m.code);
-  return { code: m.code, title: m.title, startsAt: m.startsAt, live: count > 0, count };
+  const { count, waitingRoom } = hub.liveInfo(m.code);
+  return { code: m.code, title: m.title, startsAt: m.startsAt, live: count > 0, count, waitingRoom };
 }
 
 function originAllowed(req) {

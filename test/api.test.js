@@ -24,7 +24,7 @@ describe("meetings API", () => {
     const m = await s.create({ startsAt: "2026-11-01T10:00:00.000Z" });
     const res = await s.api(`/api/meetings/${m.code}`);
     assert.equal(res.status, 200);
-    assert.deepEqual(await res.json(), { code: m.code, title: "Meeting", startsAt: "2026-11-01T10:00:00.000Z", live: false, count: 0 });
+    assert.deepEqual(await res.json(), { code: m.code, title: "Meeting", startsAt: "2026-11-01T10:00:00.000Z", live: false, count: 0, waitingRoom: false });
     assert.equal((await s.api("/api/meetings/zzz-zzzz-zzz")).status, 404);
     assert.equal((await s.api("/api/meetings/not-a-code")).status, 404);
   });

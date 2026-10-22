@@ -163,9 +163,10 @@ export function createHub({ store }) {
   return {
     handleConnection,
     tick,
-    liveCount(code) {
+    liveInfo(code) {
       const room = rooms.get(code);
-      return room ? [...room.participants.values()].filter((p) => p.state === "in").length : 0;
+      const count = room ? [...room.participants.values()].filter((p) => p.state === "in").length : 0;
+      return { count, waitingRoom: !!room?.settings.waitingRoom };
     },
     close() {
       clearInterval(tickTimer);
