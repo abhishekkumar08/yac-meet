@@ -24,16 +24,23 @@ Anyone on this Mac or the same LAN starts or joins a call by link or code. The c
 | Recording | Host only, local: everyone sees a "Recording" banner; the host's browser saves a `.webm` to its own disk. Never uploaded |
 | Reconnect | Socket drops keep the seat for 30 s; the client resumes with its session token and restarts ICE |
 
-## Not in scope (YAC rules / privacy)
+## Added 2026-10-22 ("complete the not-done parts")
 
-Live captions (Chrome speech recognition sends audio out), cloud recording, dial-in, outside calendar
-sync, accounts, whiteboard (yac-canvas covers it), rooms bigger than mesh handles well (~8 on video; an
-SFU is a later decision the user makes).
+Local accounts (sign-in required to create meetings; owner is host), recordings saved encrypted on this
+Mac, a private calendar feed, on-device live captions + transcript, a shared whiteboard, a mediasoup media
+server replacing the mesh (rooms up to 50), and layout polish (1:1 floating self view, auto / tiled /
+spotlight / sidebar, gallery pages, Activities panel).
+
+## Still not in scope
+
+Phone dial-in (needs a telephone carrier or provider: an outside service). Syncing with outside calendar
+accounts (needs their sign-in): the private .ics feed and per-meeting .ics files cover calendar apps.
 
 ## Approach
 
 - **Relay (added 2026-10-22 on request):** opt-in TURN inside our own server (`MEET_TURN=1`, node-turn, UDP
   3478), random per-boot credentials sent only in the join reply. For networks where direct paths fail.
+- **Media (superseded 2026-10-22):** a mediasoup SFU on this Mac now carries media; the mesh below was v1.
 - **Media: full mesh WebRTC.** Every browser sends straight to every other browser in the same room or
   breakout. Chosen over an SFU (mediasoup) because the user's rooms are small and an SFU adds a native
   worker and LAN IP config. `iceServers: []` by default: host candidates work on localhost and LAN.
