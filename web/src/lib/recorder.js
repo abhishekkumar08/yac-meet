@@ -1,7 +1,8 @@
 /*
- * Local recording: draws every visible tile's <video> onto one canvas and
- * mixes every audio track, then MediaRecorder writes a .webm that the
- * host's browser saves to disk. Nothing is uploaded.
+ * Recording: draws every visible tile's <video> onto one canvas and mixes
+ * every audio track into one MediaRecorder .webm. With `onChunk` each piece
+ * goes to the caller (uploaded to the signed-in host's recordings on this
+ * Mac); without it the file is saved to the host's downloads at the end.
  */
 import { downloadBlob, gridFor } from "@/lib/helpers.js";
 import { audioContext } from "@/lib/audio.js";
@@ -9,7 +10,7 @@ import { audioContext } from "@/lib/audio.js";
 const W = 1280;
 const H = 720;
 
-export function startRecording({ root, audioStreams, fileName }) {
+export function startRecording({ root, audioStreams, fileName, onChunk }) {
   const canvas = document.createElement("canvas");
   canvas.width = W;
   canvas.height = H;
@@ -54,8 +55,12 @@ export function startRecording({ root, audioStreams, fileName }) {
   const type = ["video/webm;codecs=vp9,opus", "video/webm"].find((t) => MediaRecorder.isTypeSupported(t));
   const recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 2_500_000 });
   const chunks = [];
-  recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-  recorder.start(1000);
+  recorder.ondataavailable = (e) => {
+    if (!e.data.size) return;
+    if (onChunk) onChunk(e.data);
+    else chunks.push(e.data);
+  };
+  recorder.start(onChunk ? 2000 : 1000);
 
   return {
     addAudio,
@@ -64,7 +69,7 @@ export function startRecording({ root, audioStreams, fileName }) {
         recorder.onstop = () => {
           running = false;
           sources.forEach((s) => s.disconnect());
-          downloadBlob(new Blob(chunks, { type: "video/webm" }), fileName);
+          if (!onChunk) downloadBlob(new Blob(chunks, { type: "video/webm" }), fileName);
           resolve();
         };
         recorder.stop();

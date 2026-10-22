@@ -4,20 +4,32 @@ import { join } from "node:path";
 import WebSocket from "ws";
 import { startServer } from "../server/app.js";
 
-export async function boot() {
-  const dataDir = mkdtempSync(join(tmpdir(), "yac-meet-test-"));
-  const server = await startServer({ port: 0, dataDir });
+export const TEST_PASSWORD = "Meeting-Room-42";
+
+export async function boot(opts = {}) {
+  const dataDir = opts.dataDir ?? mkdtempSync(join(tmpdir(), "yac-meet-test-"));
+  const server = await startServer({ port: 0, dataDir, ...opts });
   const base = `http://127.0.0.1:${server.port}`;
+  const post = (path, body, cookie) =>
+    fetch(base + path, { method: "POST", headers: { "content-type": "application/json", origin: base, ...(cookie ? { cookie } : {}) }, body: JSON.stringify(body) });
+  const signUp = async (email, name) => {
+    const res = await post("/api/auth/signup", { email, name, password: TEST_PASSWORD });
+    return res.headers.get("set-cookie")?.split(";")[0];
+  };
+  const hostCookie = await signUp("hana@example.test", "Hana");
   return {
     server,
     base,
     dataDir,
+    hostCookie,
+    signUp,
+    post,
     api: (path, init) => fetch(base + path, init),
-    create: async (body = {}) => (await fetch(`${base}/api/meetings`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json(),
+    create: async (body = {}, cookie = hostCookie) => (await post("/api/meetings", body, cookie)).json(),
     client: (opts) => client(`ws://127.0.0.1:${server.port}/ws`, opts),
     async stop() {
       await server.close();
-      rmSync(dataDir, { recursive: true, force: true });
+      if (!opts.keep) rmSync(dataDir, { recursive: true, force: true });
     },
   };
 }

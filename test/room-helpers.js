@@ -3,12 +3,12 @@ import { createRoom, join, act } from "../shared/room.js";
 export const T0 = 1_000_000;
 
 export function mkRoom(extra = {}) {
-  return createRoom({ code: "abc-defg-hij", title: "Standup", hostKeyHash: "h", ...extra });
+  return createRoom({ code: "abc-defg-hij", title: "Standup", ...extra });
 }
 
 let n = 0;
 export function enter(room, name, opts = {}) {
-  const res = join(room, { clientId: opts.clientId ?? `c-${name}-${n++}`, name, isHostKey: !!opts.host, ...opts }, opts.now ?? T0 + n);
+  const res = join(room, { clientId: opts.clientId ?? `c-${name}-${n++}`, name, isOwner: !!opts.host, ...opts }, opts.now ?? T0 + n);
   if (res.error) throw new Error(`join failed: ${res.error}`);
   return res.participant;
 }

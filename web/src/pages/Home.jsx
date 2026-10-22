@@ -1,16 +1,19 @@
-import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { CalendarClock, CalendarPlus, Copy, Keyboard, Link2, Moon, Plus, Sun, Trash2, Video } from "lucide-react";
-import { Badge, Button, Card, EmptyState, IconButton, Input, List, ListRow, Menu, Modal, useNotifications, useTheme } from "@kasumi/ui";
+import { useCallback, useEffect, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { CalendarClock, CalendarPlus, Copy, Keyboard, Link2, LogOut, Moon, Plus, Settings, Sun, Trash2, Video } from "lucide-react";
+import { Avatar, Badge, Button, Card, EmptyState, IconButton, Input, List, ListRow, Menu, Modal, useNotifications, useTheme } from "@kasumi/ui";
 import { parseCode } from "@shared/codes.js";
 import { Logo } from "@/brand/Logo.jsx";
+import { Recordings } from "@/components/Recordings.jsx";
 import { COPY } from "@/copy.js";
-import { createMeeting, fetchMeetings, meetingUrl } from "@/lib/api.js";
+import { api, meetingUrl } from "@/lib/api.js";
+import { useAuth } from "@/lib/auth.jsx";
 import { downloadBlob, toIcs } from "@/lib/helpers.js";
 import { useCopy } from "@/lib/hooks.js";
-import { forget, personalRoom, recent, remember, savePersonalRoom, saveHostKey } from "@/lib/local.js";
+import { forget, recent } from "@/lib/local.js";
 
 const C = COPY.home;
+const A = COPY.auth;
 
 const downloadIcs = (meeting) => downloadBlob(new Blob([toIcs({ ...meeting, url: meetingUrl(meeting.code) })], { type: "text/calendar" }), `${meeting.code}.ics`);
 
@@ -18,38 +21,74 @@ function when(iso) {
   return new Date(iso).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 }
 
+function AccountMenu() {
+  const { user, signOut } = useAuth();
+  const navigate = useNavigate();
+  if (!user) {
+    return (
+      <Button as={Link} to="/signin" variant="outline">
+        {A.signIn}
+      </Button>
+    );
+  }
+  return (
+    <Menu
+      label={user.name}
+      align="end"
+      trigger={
+        <Button variant="ghost" className="gap-2" data-testid="account-menu">
+          <Avatar name={user.name} size="sm" />
+          <span className="hidden sm:inline">{user.name}</span>
+        </Button>
+      }
+      items={[
+        { label: A.account, icon: Settings, onSelect: () => navigate("/account") },
+        { label: A.signOut, icon: LogOut, onSelect: signOut },
+      ]}
+    />
+  );
+}
+
 export function Home() {
   const navigate = useNavigate();
   const { notify } = useNotifications();
+  const { user } = useAuth();
   const { isDark, toggleTheme } = useTheme();
+  const copyText = useCopy();
   const [joinText, setJoinText] = useState("");
   const [joinError, setJoinError] = useState(null);
   const [later, setLater] = useState(null);
   const [scheduling, setScheduling] = useState(false);
   const [schedule, setSchedule] = useState({ title: "", startsAt: "" });
-  const [list, setList] = useState(recent());
+  const [mine, setMine] = useState([]);
+  const [joined, setJoined] = useState(recent());
   const [live, setLive] = useState({});
-  const [personal, setPersonal] = useState(personalRoom());
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    const codes = [...list.map((m) => m.code), personal].filter(Boolean);
-    if (!codes.length) return;
-    fetchMeetings(codes)
-      .then((ms) => setLive(Object.fromEntries(ms.map((m) => [m.code, m]))))
-      .catch(() => {});
-  }, [list, personal]);
+  const loadMine = useCallback(() => {
+    if (user) api.myMeetings().then(setMine, () => setMine([]));
+    else setMine([]);
+  }, [user]);
 
-  const copyText = useCopy();
+  useEffect(loadMine, [loadMine]);
+
+  useEffect(() => {
+    const codes = joined.map((m) => m.code);
+    if (!codes.length) return;
+    api.fetchMeetings(codes).then((ms) => setLive(Object.fromEntries(ms.map((m) => [m.code, m]))), () => {});
+  }, [joined]);
+
   const copy = (code) => copyText(meetingUrl(code), C.copied);
 
   async function create(body) {
+    if (!user) {
+      navigate("/signin?next=/");
+      return null;
+    }
     setBusy(true);
     try {
-      const m = await createMeeting(body);
-      saveHostKey(m.code, m.hostKey);
-      remember(m);
-      setList(recent());
+      const m = await api.createMeeting(body);
+      loadMine();
       return m;
     } catch {
       notify(C.createFailed, "error");
@@ -69,12 +108,9 @@ export function Home() {
     if (m) setLater(m);
   };
 
-  const makePersonal = async () => {
-    const m = await create({ title: "Personal room" });
-    if (m) {
-      savePersonalRoom(m.code);
-      setPersonal(m.code);
-    }
+  const startPersonal = async () => {
+    const m = await create({ personal: true });
+    if (m) navigate(`/${m.code}`);
   };
 
   const submitSchedule = async (e) => {
@@ -94,11 +130,18 @@ export function Home() {
     navigate(`/${code}`);
   };
 
-  const upcoming = list.filter((m) => m.startsAt && new Date(m.startsAt).getTime() > Date.now() - 3600_000).sort((a, b) => a.startsAt.localeCompare(b.startsAt));
-  const past = list.filter((m) => !upcoming.includes(m));
+  const remove = async (m) => {
+    await api.deleteMeeting(m.code).catch(() => notify(COPY.toast.errors.invalid, "error"));
+    loadMine();
+  };
 
-  const row = (m) => {
-    const info = live[m.code];
+  const personal = mine.find((m) => m.personal);
+  const upcoming = mine.filter((m) => m.startsAt && new Date(m.startsAt).getTime() > Date.now() - 3600_000).sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+  const ownedCodes = new Set(mine.map((m) => m.code));
+  const past = joined.filter((m) => !ownedCodes.has(m.code));
+
+  const row = (m, { owned }) => {
+    const info = owned ? m : live[m.code];
     return (
       <ListRow
         key={m.code}
@@ -110,9 +153,9 @@ export function Home() {
             {info?.live && <Badge tone="success">{C.live(info.count)}</Badge>}
             {m.startsAt && <IconButton icon={CalendarPlus} label={C.download} variant="ghost" size="sm" onClick={() => downloadIcs(m)} />}
             <IconButton icon={Copy} label={C.copyLink} variant="ghost" size="sm" onClick={() => copy(m.code)} />
-            <IconButton icon={Trash2} label={C.remove} variant="ghost" size="sm" onClick={() => (forget(m.code), setList(recent()))} />
+            <IconButton icon={Trash2} label={C.remove} variant="ghost" size="sm" onClick={() => (owned ? remove(m) : (forget(m.code), setJoined(recent())))} />
             <Button size="sm" variant="outline" onClick={() => navigate(`/${m.code}`)}>
-              {C.join}
+              {owned ? C.start : C.join}
             </Button>
           </div>
         }
@@ -122,9 +165,12 @@ export function Home() {
 
   return (
     <div className="min-h-full bg-canvas">
-      <header className="mx-auto flex max-w-6xl items-center justify-between px-4 py-4 sm:px-6">
+      <header className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 py-4 sm:px-6">
         <Logo />
-        <IconButton icon={isDark ? Sun : Moon} label={C.theme} variant="ghost" onClick={toggleTheme} />
+        <div className="flex items-center gap-1">
+          <IconButton icon={isDark ? Sun : Moon} label={C.theme} variant="ghost" onClick={toggleTheme} />
+          <AccountMenu />
+        </div>
       </header>
       <main className="mx-auto grid max-w-6xl gap-10 px-4 pb-16 pt-6 sm:px-6 lg:grid-cols-[1.1fr_1fr] lg:pt-16">
         <section className="flex flex-col justify-center gap-6">
@@ -142,7 +188,7 @@ export function Home() {
               items={[
                 { label: C.instant, icon: Plus, onSelect: instant },
                 { label: C.later, icon: Link2, onSelect: forLater },
-                { label: C.schedule, icon: CalendarClock, onSelect: () => setScheduling(true) },
+                { label: C.schedule, icon: CalendarClock, onSelect: () => (user ? setScheduling(true) : navigate("/signin?next=/")) },
               ]}
             />
             <form onSubmit={join} className="flex flex-1 gap-2">
@@ -160,33 +206,32 @@ export function Home() {
               </Button>
             </form>
           </div>
+          {!user && <p className="text-sm text-fg-muted">{A.needSignIn}</p>}
         </section>
 
         <section className="flex flex-col gap-6">
-          <Card>
-            <div className="flex flex-wrap items-center justify-between gap-3 p-5">
-              <div>
-                <h2 className="font-semibold text-fg">{C.personal}</h2>
-                <p className="text-sm text-fg-muted">{personal ? meetingUrl(personal) : C.personalHint}</p>
-              </div>
-              {personal ? (
-                <div className="flex gap-2">
-                  <IconButton icon={Copy} label={C.copyLink} variant="outline" onClick={() => copy(personal)} />
-                  <Button onClick={() => navigate(`/${personal}`)}>{C.start}</Button>
+          {user && (
+            <Card>
+              <div className="flex flex-wrap items-center justify-between gap-3 p-5">
+                <div>
+                  <h2 className="font-semibold text-fg">{C.personal}</h2>
+                  <p className="text-sm text-fg-muted">{personal ? meetingUrl(personal.code) : C.personalHint}</p>
                 </div>
-              ) : (
-                <Button variant="outline" onClick={makePersonal} loading={busy}>
-                  {C.personalCreate}
-                </Button>
-              )}
-            </div>
-          </Card>
+                <div className="flex gap-2">
+                  {personal && <IconButton icon={Copy} label={C.copyLink} variant="outline" onClick={() => copy(personal.code)} />}
+                  <Button onClick={startPersonal} loading={busy}>
+                    {C.start}
+                  </Button>
+                </div>
+              </div>
+            </Card>
+          )}
 
           {upcoming.length > 0 && (
             <div>
               <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-fg-subtle">{C.upcoming}</h2>
               <Card padding="none">
-                <List>{upcoming.map(row)}</List>
+                <List>{upcoming.map((m) => row(m, { owned: true }))}</List>
               </Card>
             </div>
           )}
@@ -194,12 +239,13 @@ export function Home() {
             <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-fg-subtle">{C.recent}</h2>
             {past.length ? (
               <Card padding="none">
-                <List>{past.map(row)}</List>
+                <List>{past.map((m) => row(m, { owned: false }))}</List>
               </Card>
             ) : (
               <EmptyState size="sm" icon={Video} title={C.noMeetings} />
             )}
           </div>
+          {user && <Recordings />}
         </section>
       </main>
 

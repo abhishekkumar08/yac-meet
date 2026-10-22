@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { LoadingState } from "@kasumi/ui";
 import { COPY } from "@/copy.js";
-import { getMeeting } from "@/lib/api.js";
-import { hostKeyFor, remember, savedName } from "@/lib/local.js";
+import { api } from "@/lib/api.js";
+import { useAuth } from "@/lib/auth.jsx";
+import { remember, savedName } from "@/lib/local.js";
 import { useLocalMedia } from "@/lib/useLocalMedia.js";
 import { useMeeting } from "@/lib/useMeeting.js";
 import { Gone } from "@/pages/Gone.jsx";
@@ -16,9 +17,9 @@ export function Room({ code }) {
   const [missing, setMissing] = useState(!code);
   const media = useLocalMedia({ active: !gone && !missing });
   const [meeting, setMeeting] = useState(null);
+  const { user } = useAuth();
   const [name, setName] = useState(savedName());
-  const hostKey = code ? hostKeyFor(code) : null;
-  const m = useMeeting({ code, name, hostKey, media, enabled: attempt > 0 });
+  const m = useMeeting({ code, name, media, enabled: attempt > 0, signedIn: !!user });
 
   useEffect(() => {
     setGone(attempt > 0 && m.phase === "gone");
@@ -28,7 +29,7 @@ export function Room({ code }) {
     if (!code || attempt > 0) return undefined;
     let live = true;
     const load = () =>
-      getMeeting(code)
+      api.getMeeting(code)
         .then((info) => live && setMeeting(info))
         .catch((err) => live && err.status === 404 && setMissing(true));
     load();
@@ -53,8 +54,8 @@ export function Room({ code }) {
       <Lobby
         media={media}
         meeting={meeting}
-        isHost={!!hostKey}
-        name={name}
+        isHost={!!meeting?.owned}
+        name={name || user?.name || ""}
         onJoin={(n) => {
           setName(n);
           remember({ code, title: meeting?.title, startsAt: meeting?.startsAt });

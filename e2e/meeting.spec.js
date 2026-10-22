@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { signUp, startInstantMeeting } from "./helpers.js";
 
 /*
  * Two people, two browser contexts in one Chromium (fake camera + mic, no
@@ -35,14 +36,12 @@ test("two people meet: waiting room, live video, chat, mute, end", async ({ brow
   const host = await hostCtx.newPage();
   const guest = await guestCtx.newPage();
 
-  await host.goto("/");
-  await host.getByRole("button", { name: "New meeting" }).click();
-  await host.getByRole("menuitem", { name: "Start an instant meeting" }).click();
-  await expect(host).toHaveURL(/\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/);
-  const url = host.url();
+  await signUp(host, "Hana");
+  const url = await startInstantMeeting(host);
 
   await expect(host.getByTestId("preview").locator("video")).toBeVisible();
-  await joinFromLobby(host, "Hana");
+  await expect(host.getByLabel("Your name")).toHaveValue("Hana");
+  await host.getByRole("button", { name: "Join now" }).click();
   await expect(host.getByTestId("meeting")).toBeVisible();
 
   await host.getByTestId("panel-host").click();

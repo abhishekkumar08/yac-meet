@@ -22,6 +22,7 @@ export default defineConfig({
     strictPort: true,
     host: lan ? "0.0.0.0" : "127.0.0.1",
     https: lan && existsSync(`${cert}key.pem`) ? { key: readFileSync(`${cert}key.pem`), cert: readFileSync(`${cert}cert.pem`) } : undefined,
-    proxy: { "/api": api, "/ws": { target: api, ws: true } },
+    // Keep the page's Host so the server can match it against Origin (CSRF and WebSocket checks).
+    proxy: { "/api": { target: api, changeOrigin: false }, "/ws": { target: api, ws: true, changeOrigin: false } },
   },
 });

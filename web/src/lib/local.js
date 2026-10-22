@@ -31,12 +31,6 @@ export const saveName = (name) => write({ name });
 export const prefs = () => read().prefs ?? {};
 export const savePrefs = (patch) => write({ prefs: { ...prefs(), ...patch } });
 
-export const hostKeyFor = (code) => read().hostKeys?.[code] ?? null;
-export const saveHostKey = (code, key) => write({ hostKeys: { ...read().hostKeys, [code]: key } });
-
-export const personalRoom = () => read().personal ?? null;
-export const savePersonalRoom = (code) => write({ personal: code });
-
 export function recent() {
   return read().recent ?? [];
 }

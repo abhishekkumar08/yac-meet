@@ -8,7 +8,7 @@ before(async () => (s = await boot()));
 after(() => s.stop());
 
 async function joinAs(m, name, extra = {}) {
-  const c = s.client(extra.wsOpts);
+  const c = s.client({ ...extra.wsOpts, ...(extra.cookie ? { headers: { cookie: extra.cookie } } : {}) });
   await c.opened;
   c.send({ t: "join", code: m.code, clientId: `client-${name}`, name, ...extra.msg });
   return c;
@@ -16,7 +16,7 @@ async function joinAs(m, name, extra = {}) {
 
 async function hostAndGuest({ waitingRoom = false } = {}) {
   const m = await s.create();
-  const host = await joinAs(m, "Hana", { msg: { hostKey: m.hostKey } });
+  const host = await joinAs(m, "Hana", { cookie: s.hostCookie });
   const hostJoined = await host.next(isT("joined"));
   if (waitingRoom) {
     host.send({ t: "act", action: { type: "settings", waitingRoom: true } });
@@ -79,22 +79,19 @@ describe("ICE config", () => {
   });
 
   test("with a relay the join reply carries its turn: server", async () => {
-    const { startServer } = await import("../server/app.js");
     const { mkdtempSync } = await import("node:fs");
     const { tmpdir } = await import("node:os");
     const { join } = await import("node:path");
-    const { client } = await import("./server-helpers.js");
-    const srv = await startServer({ port: 0, dataDir: mkdtempSync(join(tmpdir(), "yac-meet-turn-")), turn: { port: 0 } });
-    const base = `http://127.0.0.1:${srv.port}`;
-    const m = await (await fetch(`${base}/api/meetings`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).json();
-    const c = client(`ws://127.0.0.1:${srv.port}/ws`);
+    const srv = await boot({ dataDir: mkdtempSync(join(tmpdir(), "yac-meet-turn-")), turn: { port: 0 } });
+    const m = await srv.create();
+    const c = srv.client();
     await c.opened;
     c.send({ t: "join", code: m.code, clientId: "x", name: "X" });
     const { ice } = await c.next(isT("joined"));
     assert.match(ice.iceServers[0].urls[0], /^turn:127\.0\.0\.1:\d+\?transport=udp$/);
     assert.ok(ice.iceServers[0].credential);
     c.close();
-    await srv.close();
+    await srv.stop();
   });
 });
 
@@ -175,14 +172,14 @@ describe("removal and ending", () => {
     again.close();
   });
 
-  test("after end, guests are refused until the host key starts it again", async () => {
+  test("after end, guests are refused until the owner starts it again", async () => {
     const { m, host, guest } = await hostAndGuest();
     await guest.next(isT("joined"));
     host.send({ t: "act", action: { type: "end" } });
     await guest.next(isT("kicked"));
     const again = await joinAs(m, "Ana2");
     assert.equal((await again.next(isT("error"))).code, "ended");
-    const back = await joinAs(m, "Hana2", { msg: { hostKey: m.hostKey } });
+    const back = await joinAs(m, "Hana2", { cookie: s.hostCookie });
     await back.next(isT("joined"));
     const late = await joinAs(m, "Ana3");
     await late.next(isT("joined"));
@@ -249,6 +246,19 @@ describe("hardening", () => {
   test("another local site on a different port is refused", async () => {
     const c = s.client({ origin: "http://127.0.0.1:9999" });
     await assert.rejects(c.opened, /403/);
+  });
+
+  test("the meeting owner is host because of their signed-in session, not a key in the browser", async () => {
+    const m = await s.create();
+    const owner = await joinAs(m, "Hana", { cookie: s.hostCookie });
+    const ownerState = await owner.next(isT("state"));
+    assert.equal(ownerState.room.participants[0].role, "host");
+    const other = await s.signUp("ana@example.test", "Ana");
+    const guest = await joinAs(m, "Ana", { cookie: other });
+    const st = await guest.next(stateWith(2));
+    assert.deepEqual(st.room.participants.map((p) => p.role), ["host", "guest"]);
+    owner.close();
+    guest.close();
   });
 
   test("a rebound hostname is refused even when origin and host agree", async () => {

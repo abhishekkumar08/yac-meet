@@ -34,11 +34,10 @@ const done = (effects = [], changed = true) => ({ effects, changed });
 const FORBIDDEN = { error: "forbidden" };
 const INVALID = { error: "invalid" };
 
-export function createRoom({ code, title, hostKeyHash, banned = [] }) {
+export function createRoom({ code, title, banned = [] }) {
   return {
     code,
     title: title || "Meeting",
-    hostKeyHash,
     startedAt: null,
     ended: false,
     locked: false,
@@ -67,12 +66,12 @@ const mods = (room) => inside(room).filter(isMod).map((p) => p.id);
 const byJoin = (a, b) => a.joinedAt - b.joinedAt;
 const eventTo = (to, event) => ({ type: "event", to, event });
 
-export function join(room, { clientId, name, isHostKey = false, audio = false, video = false }, now) {
+export function join(room, { clientId, name, isOwner = false, userId = null, audio = false, video = false }, now) {
   const clean = cleanName(name);
   if (!clean || typeof clientId !== "string") return INVALID;
   if (room.ended) return { error: "ended" };
   if (room.banned.has(clientId)) return { error: "removed" };
-  if (room.locked && !isHostKey) return { error: "locked" };
+  if (room.locked && !isOwner) return { error: "locked" };
 
   const effects = [];
   const old = [...room.participants.values()].find((p) => p.clientId === clientId);
@@ -82,14 +81,15 @@ export function join(room, { clientId, name, isHostKey = false, audio = false, v
   }
   if (room.participants.size >= MAX_PARTICIPANTS) return { error: "full" };
 
-  const waiting = room.settings.waitingRoom && !isHostKey;
+  const waiting = room.settings.waitingRoom && !isOwner;
   const p = {
     id: uid(),
     clientId,
+    userId,
     name: clean,
     role: "guest",
     state: waiting ? "waiting" : "in",
-    audio: !!audio && (isHostKey || room.settings.allowUnmute),
+    audio: !!audio && (isOwner || room.settings.allowUnmute),
     video: !!video,
     hand: null,
     screen: null,
@@ -102,7 +102,7 @@ export function join(room, { clientId, name, isHostKey = false, audio = false, v
     reactions: [],
     sends: [],
   };
-  if (isHostKey) {
+  if (isOwner) {
     for (const other of room.participants.values()) if (other.role === "host") other.role = "cohost";
     p.role = "host";
   }

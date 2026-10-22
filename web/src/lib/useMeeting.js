@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNotifications } from "@kasumi/ui";
 import { COPY } from "@/copy.js";
+import { api } from "@/lib/api.js";
 import { levelMeter } from "@/lib/audio.js";
 import { louder, wantedPeers } from "@/lib/helpers.js";
 import { clientId } from "@/lib/local.js";
@@ -19,7 +20,7 @@ const recordingName = (code) => `yac-meet-${code}-${new Date().toISOString().sli
  *        ─► event  ─► toasts, reactions, media changes asked by a host
  * Local media tracks ─► mesh senders; mic/cam state ─► server (media action)
  */
-export function useMeeting({ code, name, hostKey, media, enabled }) {
+export function useMeeting({ code, name, media, enabled, signedIn }) {
   const { notify } = useNotifications();
   const [phase, setPhase] = useState("connecting");
   const [goneReason, setGoneReason] = useState(null);
@@ -36,6 +37,7 @@ export function useMeeting({ code, name, hostKey, media, enabled }) {
   const screenTrack = useRef(null);
   const serverScreen = useRef(null);
   const serverRecordingMine = useRef(false);
+  const recordingWaiters = useRef([]);
   const recorder = useRef(null);
   const mediaRef = useRef(media);
   mediaRef.current = media;
@@ -61,7 +63,11 @@ export function useMeeting({ code, name, hostKey, media, enabled }) {
     recorder.current = null;
     setRecording(false);
     await r.stop();
-    notifyRef.current(T.recordingSaved, "success");
+    if (!r.upload) return notifyRef.current(T.recordingSaved, "success");
+    await r.upload.queue;
+    if (r.upload.failed) return;
+    await api.finishRecording(r.upload.id, Date.now() - r.upload.startedAt).catch(() => {});
+    notifyRef.current(T.recordingUploaded, "success");
   }, []);
 
   useEffect(() => {
@@ -160,13 +166,13 @@ export function useMeeting({ code, name, hostKey, media, enabled }) {
       const mine = next.recording?.by === me.id;
       if (serverRecordingMine.current && !mine) stopRecording();
       serverRecordingMine.current = mine;
+      if (mine) recordingWaiters.current.splice(0).forEach((resolve) => resolve());
     };
 
     socket.current = connectRoom({
       code,
       clientId: clientId(),
       name,
-      hostKey,
       audio: mediaRef.current.micOn,
       video: mediaRef.current.camOn,
       onStatus: setStatus,
@@ -214,7 +220,7 @@ export function useMeeting({ code, name, hostKey, media, enabled }) {
       stopShare();
       stopRecording();
     };
-  }, [enabled, code, name, hostKey, stopShare, stopRecording]);
+  }, [enabled, code, name, stopShare, stopRecording]);
 
   useEffect(() => {
     mesh.current?.setTrack("audio", media.audioTrack);
@@ -288,12 +294,35 @@ export function useMeeting({ code, name, hostKey, media, enabled }) {
         socket.current?.act({ type: "record", on: false });
         return;
       }
-      const streams = [mediaRef.current.stream, ...Object.values(remotesRef.current).map((r) => r.cam)];
-      recorder.current = startRecording({ root, audioStreams: streams, fileName: recordingName(code) });
-      setRecording(true);
       socket.current?.act({ type: "record", on: true });
+      let upload = null;
+      if (signedIn) {
+        await new Promise((resolve) => {
+          recordingWaiters.current.push(resolve);
+          setTimeout(resolve, 5000);
+        });
+        upload = await api.startRecording(code).then(
+          (rec) => ({ id: rec.id, queue: Promise.resolve(), failed: false, startedAt: Date.now() }),
+          () => null,
+        );
+      }
+      const onChunk = upload
+        ? (blob) => {
+            upload.queue = upload.queue
+              .then(() => api.uploadChunk(upload.id, blob))
+              .catch(() => {
+                if (upload.failed) return;
+                upload.failed = true;
+                notifyRef.current(T.uploadFailed, "error");
+              });
+          }
+        : undefined;
+      const streams = [mediaRef.current.stream, ...Object.values(remotesRef.current).map((r) => r.cam)];
+      recorder.current = startRecording({ root, audioStreams: streams, fileName: recordingName(code), onChunk });
+      recorder.current.upload = upload;
+      setRecording(true);
     },
-    [code, stopRecording],
+    [code, signedIn, stopRecording],
   );
 
   const leave = useCallback(() => {

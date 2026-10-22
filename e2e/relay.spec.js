@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { signUp, startInstantMeeting } from "./helpers.js";
 
 /*
  * Relay-only: both people open the link with ?relay=1, so the browsers may
@@ -40,9 +41,10 @@ test("media flows through the built-in relay when direct paths are not allowed",
   const host = await hostCtx.newPage();
   const guest = await guestCtx.newPage();
 
-  const m = await (await host.request.post("/api/meetings", { data: {} })).json();
+  await signUp(host, "Hana");
+  const url = await startInstantMeeting(host);
   for (const [page, name] of [[host, "Hana"], [guest, "Gus"]]) {
-    await page.goto(`/${m.code}?relay=1`);
+    await page.goto(`${url}?relay=1`);
     await page.getByLabel("Your name").fill(name);
     await page.getByRole("button", { name: "Join now" }).click();
     await expect(page.getByTestId("meeting")).toBeVisible();

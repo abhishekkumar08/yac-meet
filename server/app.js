@@ -2,22 +2,41 @@ import { createServer } from "node:http";
 import { networkInterfaces } from "node:os";
 import { WebSocketServer } from "ws";
 import { parseCode } from "../shared/codes.js";
+import { openAccounts, SESSION_IDLE_MS } from "./accounts.js";
 import { createHub } from "./hub.js";
 import { openStore } from "./store.js";
 import { startTurn } from "./turn.js";
+import { openVault } from "./vault.js";
+import { MAX_CHUNK, MIME_TYPES, openRecordings } from "./recordings.js";
+import { calendarFeed } from "./ics.js";
 
 const BODY_MAX = 4096;
+const COOKIE = "ym_session";
+
 /* This machine's own names: anything else in Host is a DNS-rebinding attempt. */
 function localHostnames() {
   const ips = Object.values(networkInterfaces()).flat().filter(Boolean).map((i) => (i.family === "IPv6" ? `[${i.address}]` : i.address));
   return new Set(["localhost", "127.0.0.1", "[::1]", ...ips]);
 }
 
-class HttpError extends Error {
+export class HttpError extends Error {
   constructor(status, message) {
     super(message);
     this.status = status;
   }
+}
+
+function readRaw(req, limit) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on("data", (c) => {
+      size += c.length;
+      if (size <= limit) chunks.push(c);
+    });
+    req.on("end", () => (size > limit ? reject(new HttpError(413, "too large")) : resolve(Buffer.concat(chunks))));
+    req.on("error", reject);
+  });
 }
 
 function readJson(req) {
@@ -40,10 +59,16 @@ function readJson(req) {
   });
 }
 
-function publicMeeting(m, hub) {
-  const { count, waitingRoom } = hub.liveInfo(m.code);
-  return { code: m.code, title: m.title, startsAt: m.startsAt, live: count > 0, count, waitingRoom };
+export function cookieValue(req, name = COOKIE) {
+  for (const part of (req.headers.cookie ?? "").split(";")) {
+    const [k, ...v] = part.trim().split("=");
+    if (k === name) return decodeURIComponent(v.join("="));
+  }
+  return null;
 }
+
+const sessionCookie = (token) => `${COOKIE}=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Expires=${new Date(Date.now() + SESSION_IDLE_MS).toUTCString()}`;
+const clearedCookie = `${COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT`;
 
 function hostAllowed(req, names) {
   try {
@@ -63,56 +88,183 @@ function originAllowed(req) {
   }
 }
 
+function startsAtFrom(value) {
+  if (value == null) return null;
+  const d = new Date(value);
+  if (typeof value !== "string" || Number.isNaN(d.getTime())) throw new HttpError(400, "bad startsAt");
+  return d.toISOString();
+}
+
 export async function startServer({ port, host = "127.0.0.1", dataDir, turn: turnOptions }) {
-  const store = openStore(dataDir);
+  const vault = openVault(dataDir);
+  const store = openStore(dataDir, vault);
+  const accounts = openAccounts(dataDir);
+  const recordings = openRecordings(dataDir, vault);
+  recordings.sweep();
+  const sweepTimer = setInterval(() => recordings.sweep(), 60 * 60 * 1000);
+  sweepTimer.unref();
   const names = localHostnames();
   const turn = turnOptions ? await startTurn(turnOptions) : null;
   const hub = createHub({ store, ice: { iceServers: turn?.iceServers ?? [] } });
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
-  wss.on("connection", (ws) => hub.handleConnection(ws));
+  wss.on("connection", (ws, req) => {
+    ws.user = accounts.session(cookieValue(req));
+    hub.handleConnection(ws);
+  });
 
-  const json = (res, status, body) => {
-    res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
-    res.end(JSON.stringify(body));
+  const send = (res, status, body, headers = {}) => {
+    res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", ...headers });
+    res.end(body === undefined ? undefined : JSON.stringify(body));
   };
+
+  const publicMeeting = (m, user) => {
+    const { count, waitingRoom } = hub.liveInfo(m.code);
+    return { code: m.code, title: m.title, startsAt: m.startsAt, personal: !!m.personal, live: count > 0, count, waitingRoom, owned: !!user && m.ownerId === user.id };
+  };
+
+  const needUser = (ctx) => {
+    if (!ctx.user) throw new HttpError(401, "sign_in");
+    return ctx.user;
+  };
+
+  const signedIn = (res, status, { user, token }) => send(res, status, { user }, { "set-cookie": sessionCookie(token) });
+
+  /* [method, path pattern, handler(ctx, ...captures)] */
+  const routes = [
+    ["GET", /^\/api\/health$/, () => ({ ok: true })],
+
+    ["POST", /^\/api\/auth\/signup$/, async ({ body, res }) => {
+      const out = await accounts.signUp(body);
+      if (out.error) throw new HttpError(out.error === "email_taken" ? 409 : 400, out.error);
+      return signedIn(res, 201, await accounts.signIn({ email: body.email, password: body.password }));
+    }],
+    ["POST", /^\/api\/auth\/signin$/, async ({ body, res }) => {
+      const out = await accounts.signIn(body);
+      if (out.error) throw new HttpError(out.error === "locked" ? 429 : 401, out.error);
+      return signedIn(res, 200, out);
+    }],
+    ["POST", /^\/api\/auth\/signout$/, ({ req, res }) => {
+      accounts.signOut(cookieValue(req));
+      send(res, 204, undefined, { "set-cookie": clearedCookie });
+    }],
+
+    ["GET", /^\/api\/me$/, (ctx) => ({ user: needUser(ctx) })],
+    ["PATCH", /^\/api\/me$/, (ctx) => {
+      const out = accounts.rename(needUser(ctx).id, ctx.body.name);
+      if (out.error) throw new HttpError(400, out.error);
+      return out;
+    }],
+    ["POST", /^\/api\/me\/password$/, async (ctx) => {
+      const out = await accounts.changePassword(needUser(ctx).id, ctx.body.current, ctx.body.next);
+      if (out.error) throw new HttpError(400, out.error);
+      send(ctx.res, 204, undefined, { "set-cookie": clearedCookie });
+    }],
+    ["POST", /^\/api\/me\/totp\/begin$/, (ctx) => accounts.beginTotp(needUser(ctx).id)],
+    ["POST", /^\/api\/me\/totp\/confirm$/, (ctx) => {
+      const out = accounts.confirmTotp(needUser(ctx).id, ctx.body.code);
+      if (out.error) throw new HttpError(400, out.error);
+      return out;
+    }],
+    ["POST", /^\/api\/me\/totp\/disable$/, (ctx) => {
+      const out = accounts.disableTotp(needUser(ctx).id, ctx.body.code);
+      if (out.error) throw new HttpError(400, out.error);
+      return out;
+    }],
+    ["POST", /^\/api\/me\/feed$/, (ctx) => {
+      const token = accounts.newFeedToken(needUser(ctx).id);
+      const origin = ctx.req.headers.origin ?? `http://${ctx.req.headers.host}`;
+      return { url: `${origin}/api/calendar/${token}.ics` };
+    }],
+    ["GET", /^\/api\/calendar\/([A-Za-z0-9_-]+)\.ics$/, ({ res, req }, token) => {
+      const user = accounts.userByFeedToken(token);
+      if (!user) throw new HttpError(404, "not_found");
+      const origin = `http://${req.headers.host}`;
+      res.writeHead(200, { "content-type": "text/calendar; charset=utf-8", "cache-control": "no-store" });
+      res.end(calendarFeed(store.ownedBy(user.id).filter((m) => m.startsAt), origin));
+    }],
+
+    ["POST", /^\/api\/meetings$/, (ctx) => {
+      const user = needUser(ctx);
+      const { title: raw, startsAt, personal } = ctx.body;
+      const fallback = personal === true ? `${user.name}'s room` : "Meeting";
+      const title = typeof raw === "string" && raw.trim() ? raw.trim().slice(0, 120) : fallback;
+      const meeting = store.create({ title, startsAt: personal === true ? null : startsAtFrom(startsAt), ownerId: user.id, personal: personal === true });
+      return send(ctx.res, 201, publicMeeting(meeting, user));
+    }],
+    ["GET", /^\/api\/meetings\/mine$/, (ctx) => store.ownedBy(needUser(ctx).id).map((m) => publicMeeting(m, ctx.user))],
+    ["GET", /^\/api\/meetings$/, ({ url, user }) => {
+      const codes = (url.searchParams.get("codes") ?? "").split(",").map(parseCode).filter(Boolean).slice(0, 100);
+      return codes.map((c) => store.get(c)).filter(Boolean).map((m) => publicMeeting(m, user));
+    }],
+    ["GET", /^\/api\/meetings\/([^/]+)$/, ({ user }, code) => {
+      const m = store.get(parseCode(decodeURIComponent(code)));
+      if (!m) throw new HttpError(404, "not_found");
+      return publicMeeting(m, user);
+    }],
+    ["POST", /^\/api\/recordings$/, (ctx) => {
+      const user = needUser(ctx);
+      const meeting = store.get(parseCode(String(ctx.body.code ?? "")));
+      if (!meeting || hub.recorderUserId(meeting.code) !== user.id) throw new HttpError(403, "forbidden");
+      if (!MIME_TYPES.has(ctx.body.mime)) throw new HttpError(415, "bad_type");
+      return send(ctx.res, 201, recordings.create({ ownerId: user.id, code: meeting.code, title: meeting.title, mime: ctx.body.mime }));
+    }],
+    ["POST", /^\/api\/recordings\/([^/]+)\/chunks$/, async (ctx, id) => {
+      const user = needUser(ctx);
+      const out = recordings.append(id, user.id, await readRaw(ctx.req, MAX_CHUNK + 1));
+      if (!out) throw new HttpError(404, "not_found");
+      if (out === "too_large") throw new HttpError(413, "too large");
+      if (out === "bad_type") throw new HttpError(415, "bad_type");
+      send(ctx.res, 204);
+    }, { raw: true }],
+    ["POST", /^\/api\/recordings\/([^/]+)\/finish$/, (ctx, id) => {
+      const rec = recordings.finish(id, needUser(ctx).id, ctx.body.durationMs);
+      if (!rec) throw new HttpError(404, "not_found");
+      return rec;
+    }],
+    ["GET", /^\/api\/recordings$/, (ctx) => recordings.list(needUser(ctx).id)],
+    ["GET", /^\/api\/recordings\/([^/]+)\/file$/, (ctx, id) => {
+      const rec = recordings.open(id, needUser(ctx).id);
+      if (!rec) throw new HttpError(404, "not_found");
+      const disposition = ctx.url.searchParams.get("download") === "1" ? "attachment" : "inline";
+      ctx.res.writeHead(200, { "content-type": rec.mime, "content-length": rec.size, "cache-control": "no-store", "content-disposition": `${disposition}; filename="recording-${id.slice(0, 8)}.webm"` });
+      for (const chunk of rec.chunks()) ctx.res.write(chunk);
+      ctx.res.end();
+    }],
+    ["DELETE", /^\/api\/recordings\/([^/]+)$/, (ctx, id) => {
+      if (!recordings.remove(id, needUser(ctx).id)) throw new HttpError(404, "not_found");
+      send(ctx.res, 204);
+    }],
+
+    ["DELETE", /^\/api\/meetings\/([^/]+)$/, (ctx, code) => {
+      if (!store.remove(parseCode(decodeURIComponent(code)), needUser(ctx).id)) throw new HttpError(404, "not_found");
+      send(ctx.res, 204);
+    }],
+  ];
 
   async function route(req, res) {
     const url = new URL(req.url, "http://x");
-    if (req.method === "GET" && url.pathname === "/api/health") return json(res, 200, { ok: true });
-
-    if (req.method === "POST" && url.pathname === "/api/meetings") {
-      const body = await readJson(req);
-      const title = typeof body.title === "string" && body.title.trim() ? body.title.trim().slice(0, 120) : "Meeting";
-      let startsAt = null;
-      if (body.startsAt != null) {
-        const d = new Date(body.startsAt);
-        if (typeof body.startsAt !== "string" || Number.isNaN(d.getTime())) throw new HttpError(400, "bad startsAt");
-        startsAt = d.toISOString();
-      }
-      const { meeting, hostKey } = store.create({ title, startsAt });
-      return json(res, 201, { ...publicMeeting(meeting, hub), hostKey });
+    const write = req.method !== "GET" && req.method !== "HEAD";
+    if (write && (!originAllowed(req) || req.headers["sec-fetch-site"] === "cross-site")) throw new HttpError(403, "forbidden");
+    for (const [method, pattern, handler, opts = {}] of routes) {
+      const match = req.method === method && url.pathname.match(pattern);
+      if (!match) continue;
+      const type = req.headers["content-type"] ?? "";
+      if (write && !(opts.raw ? /^application\/octet-stream\b/ : /^application\/json\b/).test(type)) throw new HttpError(415, "wrong_type");
+      const user = accounts.session(cookieValue(req));
+      const ctx = { req, res, url, user, body: write && !opts.raw ? await readJson(req) : {} };
+      const out = await handler(ctx, ...match.slice(1));
+      if (!res.headersSent && out !== undefined) send(res, 200, out, user ? { "set-cookie": sessionCookie(cookieValue(req)) } : {});
+      return;
     }
-
-    if (req.method === "GET" && url.pathname === "/api/meetings") {
-      const codes = (url.searchParams.get("codes") ?? "").split(",").map(parseCode).filter(Boolean).slice(0, 100);
-      return json(res, 200, codes.map((c) => store.get(c)).filter(Boolean).map((m) => publicMeeting(m, hub)));
-    }
-
-    const one = url.pathname.match(/^\/api\/meetings\/([^/]+)$/);
-    if (req.method === "GET" && one) {
-      const m = store.get(parseCode(decodeURIComponent(one[1])));
-      return m ? json(res, 200, publicMeeting(m, hub)) : json(res, 404, { error: "not_found" });
-    }
-
-    json(res, 404, { error: "not_found" });
+    throw new HttpError(404, "not_found");
   }
 
   const handler = (req, res) => {
-    if (!hostAllowed(req, names)) return json(res, 403, { error: "forbidden" });
+    if (!hostAllowed(req, names)) return send(res, 403, { error: "forbidden" });
     route(req, res).catch((err) => {
       if (res.headersSent) return;
-      json(res, err.status ?? 500, { error: err.status ? err.message : "server_error" });
-      if (!err.status) console.error(err);
+      send(res, err.status ?? 500, { error: err.status ? err.message : "server_error" });
+      if (!err.status) console.error(`yac meet: ${req.method} ${JSON.stringify(new URL(req.url, "http://x").pathname)} failed: ${err.name}`);
     });
   };
 
@@ -129,9 +281,14 @@ export async function startServer({ port, host = "127.0.0.1", dataDir, turn: tur
   return {
     port: server.address().port,
     hub,
+    accounts,
+    recordings,
+    store,
+    vault,
     close: () =>
       new Promise((resolve) => {
         hub.close();
+        clearInterval(sweepTimer);
         turn?.stop();
         for (const ws of wss.clients) ws.terminate();
         server.close(() => resolve());

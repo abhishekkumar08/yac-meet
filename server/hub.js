@@ -72,12 +72,12 @@ export function createHub({ store, ice = { iceServers: [] } }) {
     }
     const meeting = store.get(msg.code);
     if (!meeting) return send(ws, { t: "error", code: "not_found" });
-    const isHostKey = store.checkHostKey(meeting.code, msg.hostKey);
-    if (ended.has(meeting.code) && !isHostKey) return send(ws, { t: "error", code: "ended" });
+    const isOwner = !!ws.user && meeting.ownerId === ws.user.id;
+    if (ended.has(meeting.code) && !isOwner) return send(ws, { t: "error", code: "ended" });
     ended.delete(meeting.code);
-    const room = rooms.get(meeting.code) ?? createRoom({ code: meeting.code, title: meeting.title, hostKeyHash: meeting.hostKeyHash, banned: meeting.banned });
+    const room = rooms.get(meeting.code) ?? createRoom({ code: meeting.code, title: meeting.title, banned: meeting.banned });
     rooms.set(room.code, room);
-    const res = join(room, { clientId: msg.clientId, name: msg.name, isHostKey, audio: msg.audio, video: msg.video }, Date.now());
+    const res = join(room, { clientId: msg.clientId, name: msg.name, isOwner, userId: ws.user?.id ?? null, audio: msg.audio, video: msg.video }, Date.now());
     if (res.error) return send(ws, { t: "error", code: res.error });
     const session = randomUUID();
     sessions.set(session, { code: room.code, pid: res.participant.id });
@@ -170,6 +170,11 @@ export function createHub({ store, ice = { iceServers: [] } }) {
   return {
     handleConnection,
     tick,
+    /* The account of whoever is recording in this live room, if they are signed in. */
+    recorderUserId(code) {
+      const room = rooms.get(code);
+      return room?.participants.get(room.recording?.by)?.userId ?? null;
+    },
     liveInfo(code) {
       const room = rooms.get(code);
       const count = room ? inside(room).length : 0;

@@ -8,7 +8,7 @@ describe("review fixes: rules", () => {
     const room = mkRoom();
     room.settings.allowUnmute = false;
     const g = join(room, { clientId: "g", name: "G", audio: true }, T0).participant;
-    const h = join(room, { clientId: "h", name: "H", audio: true, isHostKey: true }, T0).participant;
+    const h = join(room, { clientId: "h", name: "H", audio: true, isOwner: true }, T0).participant;
     assert.equal(g.audio, false);
     assert.equal(h.audio, true);
   });

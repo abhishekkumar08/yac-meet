@@ -17,12 +17,15 @@
     "dev:lan": "node scripts/cert.js && MEET_LAN=1 concurrently -n api,web -c blue,green \"npm:api\" \"npm:web\"",
     "lint": "eslint web/src shared server scripts test e2e",
     "build": "vite build --config web/vite.config.js",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "reset-password": "node scripts/reset-password.js"
   },
   "dependencies": {
     "@kasumi/ui": "file:../kasumi",
     "@mediapipe/selfie_segmentation": "^0.1.1675465747",
     "lucide-react": "^0.298.0",
+    "mediasoup": "^3.28.0",
+    "mediasoup-client": "^3.24.4",
     "node-turn": "^0.0.6",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

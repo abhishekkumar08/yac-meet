@@ -2,14 +2,9 @@ import { backoff } from "@/lib/helpers.js";
 
 const FINAL_ERRORS = new Set(["not_found", "ended", "locked", "removed", "full", "invalid"]);
 
-export function connectRoom({ code, clientId, name, hostKey, audio, video, onMessage, onStatus }) {
-  const sessionKey = `yac-meet:session:${code}`;
+/* The resume token lives only in memory: a reload rejoins with the same clientId, which replaces the old seat. */
+export function connectRoom({ code, clientId, name, audio, video, onMessage, onStatus }) {
   let session = null;
-  try {
-    session = sessionStorage.getItem(sessionKey);
-  } catch {
-    session = null;
-  }
   let ws = null;
   let attempt = 0;
   let stopped = false;
@@ -17,21 +12,13 @@ export function connectRoom({ code, clientId, name, hostKey, audio, video, onMes
 
   const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
 
-  const remember = (value) => {
-    session = value;
-    try {
-      if (value) sessionStorage.setItem(sessionKey, value);
-      else sessionStorage.removeItem(sessionKey);
-    } catch {
-      /* storage blocked: resume only works within this page */
-    }
-  };
+  const remember = (value) => (session = value);
 
   function open() {
     onStatus(attempt === 0 ? "connecting" : "reconnecting");
     ws = new WebSocket(url);
     ws.onopen = () => {
-      ws.send(JSON.stringify({ t: "join", code, clientId, name, hostKey, audio, video, session }));
+      ws.send(JSON.stringify({ t: "join", code, clientId, name, audio, video, session }));
     };
     ws.onmessage = (e) => {
       const msg = JSON.parse(e.data);

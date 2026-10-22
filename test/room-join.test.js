@@ -39,7 +39,7 @@ describe("joining", () => {
   test("an ended meeting refuses everyone", () => {
     const room = mkRoom();
     room.ended = true;
-    assert.deepEqual(join(room, { clientId: "a", name: "Ana", isHostKey: true }, T0), { error: "ended" });
+    assert.deepEqual(join(room, { clientId: "a", name: "Ana", isOwner: true }, T0), { error: "ended" });
   });
 
   test("the meeting is full at MAX_PARTICIPANTS", () => {
