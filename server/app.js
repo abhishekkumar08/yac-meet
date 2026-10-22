@@ -50,11 +50,14 @@ function readJson(req) {
     });
     req.on("end", () => {
       if (size > BODY_MAX) return reject(new HttpError(413, "too large"));
+      let body;
       try {
-        resolve(chunks.length ? JSON.parse(Buffer.concat(chunks)) : {});
+        body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : {};
       } catch {
-        reject(new HttpError(400, "bad json"));
+        return reject(new HttpError(400, "bad json"));
       }
+      if (!body || typeof body !== "object" || Array.isArray(body)) return reject(new HttpError(400, "bad json"));
+      resolve(body);
     });
     req.on("error", reject);
   });
@@ -110,7 +113,8 @@ export async function startServer({ port, host = "127.0.0.1", dataDir, turn: tur
   const hub = createHub({ store, sfu, ice: { iceServers: turn?.iceServers ?? [] } });
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
   wss.on("connection", (ws, req) => {
-    ws.user = accounts.session(cookieValue(req));
+    const user = accounts.session(cookieValue(req));
+    ws.user = user && !user.passwordExpired ? user : null;
     hub.handleConnection(ws);
   });
 
@@ -148,9 +152,9 @@ export async function startServer({ port, host = "127.0.0.1", dataDir, turn: tur
     ["POST", /^\/api\/auth\/signout$/, ({ req, res }) => {
       accounts.signOut(cookieValue(req));
       send(res, 204, undefined, { "set-cookie": clearedCookie });
-    }],
+    }, { expiredOk: true }],
 
-    ["GET", /^\/api\/me$/, (ctx) => ({ user: needUser(ctx) })],
+    ["GET", /^\/api\/me$/, (ctx) => ({ user: needUser(ctx) }), { expiredOk: true }],
     ["PATCH", /^\/api\/me$/, (ctx) => {
       const out = accounts.rename(needUser(ctx).id, ctx.body.name);
       if (out.error) throw new HttpError(400, out.error);
@@ -160,8 +164,12 @@ export async function startServer({ port, host = "127.0.0.1", dataDir, turn: tur
       const out = await accounts.changePassword(needUser(ctx).id, ctx.body.current, ctx.body.next);
       if (out.error) throw new HttpError(400, out.error);
       send(ctx.res, 204, undefined, { "set-cookie": clearedCookie });
+    }, { expiredOk: true }],
+    ["POST", /^\/api\/me\/totp\/begin$/, (ctx) => {
+      const out = accounts.beginTotp(needUser(ctx).id);
+      if (out.error) throw new HttpError(400, out.error);
+      return out;
     }],
-    ["POST", /^\/api\/me\/totp\/begin$/, (ctx) => accounts.beginTotp(needUser(ctx).id)],
     ["POST", /^\/api\/me\/totp\/confirm$/, (ctx) => {
       const out = accounts.confirmTotp(needUser(ctx).id, ctx.body.code);
       if (out.error) throw new HttpError(400, out.error);
@@ -229,8 +237,12 @@ export async function startServer({ port, host = "127.0.0.1", dataDir, turn: tur
       if (!rec) throw new HttpError(404, "not_found");
       const disposition = ctx.url.searchParams.get("download") === "1" ? "attachment" : "inline";
       ctx.res.writeHead(200, { "content-type": rec.mime, "content-length": rec.size, "cache-control": "no-store", "content-disposition": `${disposition}; filename="recording-${id.slice(0, 8)}.webm"` });
-      for (const chunk of rec.chunks()) ctx.res.write(chunk);
-      ctx.res.end();
+      try {
+        for (const chunk of rec.chunks()) ctx.res.write(chunk);
+        ctx.res.end();
+      } catch {
+        ctx.res.destroy();
+      }
     }],
     ["DELETE", /^\/api\/recordings\/([^/]+)$/, (ctx, id) => {
       if (!recordings.remove(id, needUser(ctx).id)) throw new HttpError(404, "not_found");
@@ -253,6 +265,7 @@ export async function startServer({ port, host = "127.0.0.1", dataDir, turn: tur
       const type = req.headers["content-type"] ?? "";
       if (write && !(opts.raw ? /^application\/octet-stream\b/ : /^application\/json\b/).test(type)) throw new HttpError(415, "wrong_type");
       const user = accounts.session(cookieValue(req));
+      if (user?.passwordExpired && !opts.expiredOk) throw new HttpError(403, "password_expired");
       const ctx = { req, res, url, user, body: write && !opts.raw ? await readJson(req) : {} };
       const out = await handler(ctx, ...match.slice(1));
       if (!res.headersSent && out !== undefined) send(res, 200, out, user ? { "set-cookie": sessionCookie(cookieValue(req)) } : {});

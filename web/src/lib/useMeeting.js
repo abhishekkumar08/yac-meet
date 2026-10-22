@@ -374,7 +374,7 @@ export function useMeeting({ code, name, media, enabled, signedIn }) {
       const onChunk = upload
         ? (blob) => {
             upload.queue = upload.queue
-              .then(() => api.uploadChunk(upload.id, blob))
+              .then(() => !upload.failed && api.uploadChunk(upload.id, blob))
               .catch(() => {
                 if (upload.failed) return;
                 upload.failed = true;

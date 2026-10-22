@@ -32,9 +32,10 @@ export function createHub({ store, sfu, ice = { iceServers: [] } }) {
 
   const mediaKey = (room, p) => `${room.code}:${p.breakout ?? "main"}`;
 
-  /* Anyone whose room changed (breakouts) or who left loses their old media session. */
+  /* Anyone whose room changed (breakouts) loses their old media session; a screen stops with presenting. */
   function syncMedia(room) {
     for (const p of room.participants.values()) {
+      if (!p.screen) sfu.closeSource(p.id, "screen");
       const key = sfu.keyOf(p.id);
       if (key && key !== mediaKey(room, p)) {
         sfu.closePeer(p.id);

@@ -106,6 +106,7 @@ export function join(room, { clientId, name, isOwner = false, userId = null, aud
     sends: [],
     captionTimes: [],
     strokeTimes: [],
+    syncTimes: [],
     captions: false,
   };
   if (isOwner) {
@@ -313,8 +314,11 @@ const ACTIONS = {
     return done([eventTo(boardPeople(room), { kind: "wb.clear" })], false);
   }],
 
-  "wb.sync": [SELF, (room, p) => {
+  "wb.sync": [SELF, (room, p, a, now) => {
     if (!boardOpenFor(room, p)) return INVALID;
+    const { list, ok } = limit(p.syncTimes, now, 1);
+    p.syncTimes = list;
+    if (!ok) return { error: "rate_limited" };
     return done([eventTo([p.id], { kind: "wb.board", strokes: room.whiteboard.strokes })], false);
   }],
 

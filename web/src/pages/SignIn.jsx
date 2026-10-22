@@ -7,7 +7,7 @@ import { api } from "@/lib/api.js";
 import { useAuth } from "@/lib/auth.jsx";
 
 const A = COPY.auth;
-const safeNext = (n) => (n && n.startsWith("/") && !n.startsWith("//") ? n : "/");
+const safeNext = (n) => (n && /^\/(?![/\\])/.test(n) && !n.includes("\\") ? n : "/");
 
 export function SignIn() {
   const { user, setUser } = useAuth();

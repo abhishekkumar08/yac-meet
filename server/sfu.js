@@ -71,6 +71,10 @@ export async function startSfu({ port, ips = ["127.0.0.1"], announced = null } =
       if (!["send", "recv"].includes(data.direction)) throw new SfuError("invalid");
       peer.transports.get(data.direction)?.close();
       const t = await r.createWebRtcTransport({ webRtcServer, enableUdp: true, enableTcp: true, preferUdp: true, appData: { direction: data.direction } });
+      if (peers.get(pid) !== peer) {
+        t.close();
+        throw new SfuError("moved");
+      }
       peer.transports.set(data.direction, t);
       return { id: t.id, iceParameters: t.iceParameters, iceCandidates: t.iceCandidates, dtlsParameters: t.dtlsParameters };
     }
@@ -92,6 +96,10 @@ export async function startSfu({ port, ips = ["127.0.0.1"], announced = null } =
       if (data.source === "screen" && !canScreen) throw new SfuError("forbidden");
       peer.producers.get(data.source)?.close();
       const producer = await t.produce({ kind: data.kind, rtpParameters: data.rtpParameters, appData: { source: data.source } });
+      if (peers.get(pid) !== peer) {
+        producer.close();
+        throw new SfuError("moved");
+      }
       peer.producers.set(data.source, producer);
       const others = [...peers.entries()].filter(([id, p]) => p.key === key && id !== pid).map(([id]) => id);
       notify(others, { event: "newProducer", producerId: producer.id, peerId: pid, source: data.source });
@@ -110,8 +118,19 @@ export async function startSfu({ port, ips = ["127.0.0.1"], announced = null } =
       const t = peer.transports.get("recv");
       const owner = [...peers.values()].find((p) => p.key === key && [...p.producers.values()].some((x) => x.id === data.producerId));
       if (!t || !owner || !r.canConsume({ producerId: data.producerId, rtpCapabilities: data.rtpCapabilities })) throw new SfuError("not_found");
+      for (const [id, old] of peer.consumers) {
+        if (old.producerId === data.producerId) {
+          old.close();
+          peer.consumers.delete(id);
+        }
+      }
       const consumer = await t.consume({ producerId: data.producerId, rtpCapabilities: data.rtpCapabilities, paused: true });
+      if (peers.get(pid) !== peer) {
+        consumer.close();
+        throw new SfuError("moved");
+      }
       peer.consumers.set(consumer.id, consumer);
+      consumer.on("transportclose", () => peer.consumers.delete(consumer.id));
       consumer.on("producerclose", () => {
         peer.consumers.delete(consumer.id);
         notify([pid], { event: "producerClosed", producerId: data.producerId });
@@ -134,6 +153,7 @@ export async function startSfu({ port, ips = ["127.0.0.1"], announced = null } =
     handle,
     closePeer,
     keyOf: (pid) => peers.get(pid)?.key ?? null,
+    closeSource: (pid, source) => peers.get(pid)?.producers.get(source)?.close(),
     close: () => worker.close(),
   };
 }

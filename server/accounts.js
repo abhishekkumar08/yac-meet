@@ -105,35 +105,42 @@ export function openAccounts(dataDir, clock = { now: () => Date.now() }) {
   }
 
   return {
-    async signUp({ email, name, password }) {
+    async signUp({ email, name, password } = {}) {
       const e = cleanEmail(email);
       const n = typeof name === "string" ? name.trim().slice(0, 40) : "";
       if (!EMAIL.test(e) || e.length > 200 || !n) return { error: "invalid" };
       if (!strongEnough(password, { email: e, name: n })) return { error: "weak_password" };
+      const passHash = await hashPassword(password);
       if (byEmail(e)) return { error: "email_taken" };
       const now = clock.now();
-      const user = { id: randomUUID(), email: e, name: n, passHash: await hashPassword(password), passwordChangedAt: now, createdAt: now };
+      const user = { id: randomUUID(), email: e, name: n, passHash, passwordChangedAt: now, createdAt: now };
       users.set(user.id, user);
       saveUsers();
       return { user: publicUser(user) };
     },
 
-    async signIn({ email, password, totp }) {
+    async signIn({ email, password, totp } = {}) {
       const e = cleanEmail(email);
       const now = clock.now();
-      const f = failures.get(e);
-      if (f?.lockedUntil > now) return { error: "locked" };
+      const prior = failures.get(e);
+      if (prior?.lockedUntil > now) return { error: "locked" };
+      /* Count the attempt before the slow hash, so a burst of parallel guesses all lands on one counter. */
+      const attempt = prior && now - prior.firstAt < LOCK_MS ? prior : { count: 0, firstAt: now };
+      attempt.count += 1;
+      failures.set(e, attempt);
+      const fail = () => {
+        if (attempt.count >= MAX_FAILURES) attempt.lockedUntil = now + LOCK_MS;
+        return { error: "invalid" };
+      };
       const user = byEmail(e);
       const ok = await verifyPassword(password, user?.passHash ?? DUMMY_HASH);
-      if (!user || !ok) {
-        const next = f && now - f.firstAt < LOCK_MS ? { ...f, count: f.count + 1 } : { count: 1, firstAt: now };
-        if (next.count >= MAX_FAILURES) next.lockedUntil = now + LOCK_MS;
-        failures.set(e, next);
-        return { error: "invalid" };
-      }
+      if (!user || !ok) return fail();
       if (user.totpEnabled) {
-        if (!totp) return { error: "totp_required" };
-        if (!checkTotp(user, totp, now)) return { error: "invalid" };
+        if (!totp) {
+          attempt.count -= 1;
+          return { error: "totp_required" };
+        }
+        if (!checkTotp(user, totp, now)) return fail();
         saveUsers();
       }
       failures.delete(e);
@@ -202,6 +209,7 @@ export function openAccounts(dataDir, clock = { now: () => Date.now() }) {
 
     beginTotp(userId) {
       const user = users.get(userId);
+      if (user.totpEnabled) return { error: "already_on" };
       user.totpPending = base32(randomBytes(20));
       saveUsers();
       const label = `${encodeURIComponent("yac meet")}:${encodeURIComponent(user.email)}`;
