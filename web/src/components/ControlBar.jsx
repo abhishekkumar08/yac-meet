@@ -22,6 +22,7 @@ import {
   EyeOff,
   Eye,
   FileText,
+  PenLine,
   Subtitles,
 } from "lucide-react";
 import { Badge, Button, IconButton, Menu, Popover } from "@kasumi/ui";
@@ -72,6 +73,7 @@ export function ControlBar({ m, media, panel, setPanel, onLeave, openDialog, onR
 
   const more = [
     { label: COPY.layout.title, icon: LayoutGrid, onSelect: () => openDialog("layout") },
+    ...(canShare && !room.whiteboard.open ? [{ label: COPY.whiteboard.open, icon: PenLine, onSelect: () => m.act({ type: "wb.open" }) }] : []),
     { label: fullscreen ? C.exitFullscreen : C.fullscreen, icon: fullscreen ? Minimize : Maximize, onSelect: () => (fullscreen ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {}) },
     ...(document.pictureInPictureEnabled ? [{ label: C.pip, icon: PictureInPicture2, onSelect: onPip }] : []),
     { label: hideSelf ? C.showSelf : C.hideSelf, icon: hideSelf ? Eye : EyeOff, onSelect: () => setHideSelf(!hideSelf) },

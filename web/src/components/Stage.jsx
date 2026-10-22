@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { MoreVertical, Pin, PinOff, Star, StarOff } from "lucide-react";
 import { Button, IconButton, Menu } from "@kasumi/ui";
 import { VideoTile } from "@/components/VideoTile.jsx";
+import { Whiteboard } from "@/components/Whiteboard.jsx";
 import { COPY } from "@/copy.js";
 import { gridFor } from "@/lib/helpers.js";
 import { isMod } from "@shared/room.js";
@@ -90,6 +91,8 @@ export function Stage({ m, media, layout, pinned, setPinned, hideSelf, mainVideo
       ),
     };
   };
+
+  if (m.boardOpen) return <Focused main={<Whiteboard m={m} />} rest={people.filter((p) => !(hideSelf && p.id === me.id && people.length > 1)).map((p) => tileFor(p))} />;
 
   const presenter = people.find((p) => p.screen);
   const visible = people.filter((p) => !(hideSelf && p.id === me.id && people.length > 1));

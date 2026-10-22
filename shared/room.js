@@ -19,6 +19,8 @@ export const REACTIONS = ["👍", "👏", "😂", "😮", "❤️", "🎉", "�
 const CHAT_MAX = 2000;
 const CHAT_KEEP = 500;
 const QA_KEEP = 200;
+const BOARD_KEEP = 1000;
+const MAX_POINTS = 300;
 const NAME_MAX = 40;
 const SETTINGS = {
   waitingRoom: "bool",
@@ -50,6 +52,7 @@ export function createRoom({ code, title, banned = [] }) {
     breakouts: { rooms: [], open: false, closesAt: null },
     recording: null,
     spotlight: null,
+    whiteboard: { open: false, by: null, breakout: null, strokes: [] },
   };
 }
 
@@ -102,6 +105,7 @@ export function join(room, { clientId, name, isOwner = false, userId = null, aud
     reactions: [],
     sends: [],
     captionTimes: [],
+    strokeTimes: [],
     captions: false,
   };
   if (isOwner) {
@@ -121,6 +125,7 @@ function removeSeat(room, id) {
   room.participants.delete(id);
   if (room.spotlight === id) room.spotlight = null;
   if (room.recording?.by === id) room.recording = null;
+  if (room.whiteboard.by === id) room.whiteboard = { open: false, by: null, breakout: null, strokes: [] };
 }
 
 function promoteIfHostless(room) {
@@ -170,6 +175,21 @@ function limit(list, now, max = 5) {
   return { list: [...recent, now], ok: true };
 }
 
+const boardOpenFor = (room, p) => room.whiteboard.open && room.whiteboard.breakout === p.breakout;
+const boardPeople = (room) => inside(room).filter((o) => o.breakout === room.whiteboard.breakout).map((o) => o.id);
+
+function cleanPoints(points) {
+  if (!Array.isArray(points) || points.length < 2 || points.length > MAX_POINTS) return null;
+  const out = [];
+  for (const pt of points) {
+    if (!Array.isArray(pt) || pt.length !== 2) return null;
+    const [x, y] = pt;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 1 || y < 0 || y > 1) return null;
+    out.push([Math.round(x * 1e4) / 1e4, Math.round(y * 1e4) / 1e4]);
+  }
+  return out;
+}
+
 function spend(p, now) {
   const { list, ok } = limit(p.sends, now);
   p.sends = list;
@@ -215,6 +235,7 @@ const ACTIONS = {
     if (typeof a.streamId !== "string" || a.streamId.length > 100) return INVALID;
     if (room.settings.screenShare === "hosts" && !isMod(p)) return FORBIDDEN;
     if (inside(room).some((o) => o !== p && o.screen && o.breakout === p.breakout)) return { error: "busy" };
+    if (boardOpenFor(room, p)) return { error: "busy" };
     p.screen = a.streamId;
     return done();
   }],
@@ -247,6 +268,54 @@ const ACTIONS = {
     if (!ok) return { error: "rate_limited" };
     const to = inside(room).filter((o) => o.breakout === p.breakout).map((o) => o.id);
     return done([eventTo(to, { kind: "caption", from: p.id, name: p.name, text, final: !!a.final })], false);
+  }],
+
+  "wb.open": [SELF, (room, p) => {
+    if (room.settings.screenShare === "hosts" && !isMod(p)) return FORBIDDEN;
+    if (room.whiteboard.open || inside(room).some((o) => o.screen && o.breakout === p.breakout)) return { error: "busy" };
+    room.whiteboard = { open: true, by: p.id, breakout: p.breakout, strokes: [] };
+    return done();
+  }],
+
+  "wb.close": [SELF, (room, p) => {
+    if (!room.whiteboard.open) return INVALID;
+    if (room.whiteboard.by !== p.id && !isMod(p)) return FORBIDDEN;
+    room.whiteboard = { open: false, by: null, breakout: null, strokes: [] };
+    return done();
+  }],
+
+  "wb.stroke": [SELF, (room, p, a, now) => {
+    if (!boardOpenFor(room, p)) return INVALID;
+    const points = cleanPoints(a.points);
+    if (!/^#[0-9a-f]{6}$/i.test(a.color ?? "") || !Number.isInteger(a.width) || a.width < 1 || a.width > 40 || !points) return INVALID;
+    const { list, ok } = limit(p.strokeTimes, now, 10);
+    p.strokeTimes = list;
+    if (!ok) return { error: "rate_limited" };
+    const stroke = { id: uid(), by: p.id, color: a.color.toLowerCase(), width: a.width, points };
+    room.whiteboard.strokes.push(stroke);
+    if (room.whiteboard.strokes.length > BOARD_KEEP) room.whiteboard.strokes.shift();
+    return done([eventTo(boardPeople(room), { kind: "wb.stroke", stroke })], false);
+  }],
+
+  "wb.undo": [SELF, (room, p) => {
+    if (!boardOpenFor(room, p)) return INVALID;
+    const strokes = room.whiteboard.strokes;
+    const at = strokes.findLastIndex((st) => st.by === p.id);
+    if (at < 0) return INVALID;
+    const [gone] = strokes.splice(at, 1);
+    return done([eventTo(boardPeople(room), { kind: "wb.remove", id: gone.id })], false);
+  }],
+
+  "wb.clear": [SELF, (room, p) => {
+    if (!boardOpenFor(room, p)) return INVALID;
+    if (room.whiteboard.by !== p.id && !isMod(p)) return FORBIDDEN;
+    room.whiteboard.strokes = [];
+    return done([eventTo(boardPeople(room), { kind: "wb.clear" })], false);
+  }],
+
+  "wb.sync": [SELF, (room, p) => {
+    if (!boardOpenFor(room, p)) return INVALID;
+    return done([eventTo([p.id], { kind: "wb.board", strokes: room.whiteboard.strokes })], false);
   }],
 
   rename: [SELF, (room, p, a) => {
@@ -492,6 +561,7 @@ export function view(room, viewerId) {
     recording: room.recording,
     spotlight: room.spotlight,
     breakouts: { ...room.breakouts, rooms: room.breakouts.rooms.map((r) => ({ ...r })) },
+    whiteboard: { open: room.whiteboard.open, by: room.whiteboard.by, breakout: room.whiteboard.breakout, count: room.whiteboard.strokes.length },
     participants: inside(room).sort(byJoin).map((p) => ({
       id: p.id,
       name: p.name,

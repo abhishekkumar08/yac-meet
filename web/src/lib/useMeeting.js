@@ -35,6 +35,7 @@ export function useMeeting({ code, name, media, enabled, signedIn }) {
   const [captionLines, setCaptionLines] = useState({});
   const [transcript, setTranscript] = useState([]);
   const [speech, setSpeech] = useState("idle");
+  const [board, setBoard] = useState([]);
   const captionLang = prefs().captionLang ?? defaultCaptionLang();
 
   const socket = useRef(null);
@@ -153,6 +154,18 @@ export function useMeeting({ code, name, media, enabled, signedIn }) {
           break;
         case "breakoutOpened":
           say(T.breakoutOpened, "info");
+          break;
+        case "wb.stroke":
+          setBoard((b) => [...b, e.stroke]);
+          break;
+        case "wb.remove":
+          setBoard((b) => b.filter((st) => st.id !== e.id));
+          break;
+        case "wb.clear":
+          setBoard([]);
+          break;
+        case "wb.board":
+          setBoard(e.strokes);
           break;
         case "caption":
           setCaptionLines((lines) => ({ ...lines, [e.from]: { name: e.name, text: e.text, final: e.final, at: Date.now() } }));
@@ -277,6 +290,13 @@ export function useMeeting({ code, name, media, enabled, signedIn }) {
     };
   }, [phase, myId]);
 
+  /* The whiteboard's strokes arrive as events; fetch the whole board whenever one opens in my room. */
+  const boardKey = room?.whiteboard.open && room.whiteboard.breakout === me?.breakout ? `${room.whiteboard.by}:${me?.breakout}` : null;
+  useEffect(() => {
+    setBoard([]);
+    if (boardKey) socket.current?.act({ type: "wb.sync" });
+  }, [boardKey]);
+
   /* Captions: once anyone in my room has them on, my browser captions my own voice on-device. */
   const captionsWanted = !!me && !!room?.participants.some((p) => p.captions && p.breakout === me.breakout);
 
@@ -392,6 +412,8 @@ export function useMeeting({ code, name, media, enabled, signedIn }) {
     reactions,
     sharing,
     recording,
+    board,
+    boardOpen: !!boardKey,
     captionLines,
     transcript,
     speech,
