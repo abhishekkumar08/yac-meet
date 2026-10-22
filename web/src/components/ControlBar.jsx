@@ -105,7 +105,9 @@ export function ControlBar({ m, media, panel, setPanel, onLeave, onSettings, onS
         </Popover>
         <IconButton size="lg" icon={Hand} label={handUp ? C.lowerHand : C.hand} variant="secondary" pressed={handUp} className="rounded-full" onClick={() => m.act({ type: "hand", up: !handUp })} data-testid="hand-toggle" />
         <Menu label={C.more} align="end" trigger={<IconButton size="lg" icon={MoreVertical} label={C.more} variant="secondary" className="rounded-full" />} items={more} />
-        <IconButton size="lg" icon={PhoneOff} label={C.leave} variant="destructive" className="rounded-full px-5" onClick={onLeave} data-testid="leave" />
+        <Button size="lg" variant="destructive" className="rounded-full px-6" aria-label={C.leave} title={C.leave} onClick={onLeave} data-testid="leave">
+          <PhoneOff className="h-5 w-5" aria-hidden="true" />
+        </Button>
       </div>
       <div className="flex items-center justify-end gap-1">
         <PanelButton id="info" icon={Info} label={C.info} panel={panel} setPanel={setPanel} />

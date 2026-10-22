@@ -149,7 +149,7 @@ export function Meeting({ m, media }) {
   const Panel = panel ? PANELS[panel] : null;
 
   return (
-    <div className="dark flex h-full flex-col bg-canvas text-fg" data-testid="meeting">
+    <div className="dark flex h-dvh flex-col bg-canvas text-fg" data-testid="meeting">
       {m.status === "reconnecting" && (
         <Alert tone="warning" className="rounded-none">
           {S.reconnecting}

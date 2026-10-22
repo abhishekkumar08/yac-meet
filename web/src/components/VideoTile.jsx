@@ -39,12 +39,13 @@ export function VideoTile({ person, stream, isSelf, videoOn, speaking, pinned, m
         className,
       )}
     >
-      {showVideo ? (
-        <StreamVideo stream={stream} mirror={isSelf && kind === "cam"} fit={kind === "screen" ? "contain" : "cover"} record videoRef={videoRef} />
-      ) : (
-        <div className="flex h-full w-full items-center justify-center">
+      {kind === "cam" && (
+        <div className="absolute inset-0 flex items-center justify-center">
           <Avatar name={person.name} size="xl" />
         </div>
+      )}
+      {showVideo && (
+        <StreamVideo stream={stream} mirror={isSelf && kind === "cam"} fit={kind === "screen" ? "contain" : "cover"} record videoRef={videoRef} className="absolute inset-0" />
       )}
       <figcaption className="absolute inset-x-2 bottom-2 flex items-center gap-1.5">
         <span className="flex min-w-0 items-center gap-1.5 rounded-md bg-surface-inverse/70 px-2 py-1 text-xs font-medium text-fg-inverse">
