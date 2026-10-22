@@ -1,7 +1,7 @@
 /*
  * WebSocket hub: binds sockets to seats, applies room rules, delivers
- * effects and per-viewer snapshots, relays WebRTC signals between
- * admitted, connected peers in the same breakout room.
+ * effects and per-viewer snapshots, and carries media-server signalling
+ * for admitted people, scoped to their own room or breakout.
  *
  *   socket ─join─► seat (session token) ─close─► disconnected ─tick > grace─► gone
  *                       ▲                                │
@@ -9,8 +9,9 @@
  */
 import { randomUUID } from "node:crypto";
 import { act, createRoom, disconnect, expire, GRACE_MS, join, leave, reconnect, view } from "../shared/room.js";
+import { SfuError } from "./sfu.js";
 
-export function createHub({ store, ice = { iceServers: [] } }) {
+export function createHub({ store, sfu, ice = { iceServers: [] } }) {
   const rooms = new Map();
   const sockets = new Map();
   const sessions = new Map();
@@ -29,7 +30,21 @@ export function createHub({ store, ice = { iceServers: [] } }) {
     for (const p of inside(room)) send(sockets.get(p.id), { t: "state", room: view(room, p.id) });
   }
 
+  const mediaKey = (room, p) => `${room.code}:${p.breakout ?? "main"}`;
+
+  /* Anyone whose room changed (breakouts) or who left loses their old media session. */
+  function syncMedia(room) {
+    for (const p of room.participants.values()) {
+      const key = sfu.keyOf(p.id);
+      if (key && key !== mediaKey(room, p)) {
+        sfu.closePeer(p.id);
+        send(sockets.get(p.id), { t: "sfu-event", event: "reset" });
+      }
+    }
+  }
+
   function drop(pid, reason) {
+    sfu.closePeer(pid);
     const ws = sockets.get(pid);
     sockets.delete(pid);
     for (const [token, s] of sessions) if (s.pid === pid) sessions.delete(token);
@@ -93,15 +108,30 @@ export function createHub({ store, ice = { iceServers: [] } }) {
     const res = act(room, ws.seat.pid, msg.action, Date.now());
     if (res.error) return send(ws, { t: "error", code: res.error, action: msg.action?.type });
     apply(room, res.effects);
-    if (res.changed && rooms.has(room.code)) broadcast(room);
+    if (res.changed && rooms.has(room.code)) {
+      syncMedia(room);
+      broadcast(room);
+    }
   }
 
-  function onSignal(ws, msg) {
+  async function onSfu(ws, msg) {
     const room = rooms.get(ws.seat.code);
-    const from = room.participants.get(ws.seat.pid);
-    const to = room.participants.get(msg.to);
-    const ok = from?.state === "in" && to?.state === "in" && to.connected && from.breakout === to.breakout;
-    if (ok) send(sockets.get(to.id), { t: "signal", from: from.id, data: msg.data });
+    const p = room.participants.get(ws.seat.pid);
+    const reply = (body) => send(ws, { t: "sfu", id: msg.id, ...body });
+    if (p?.state !== "in") return reply({ ok: false, error: "forbidden" });
+    try {
+      const data = await sfu.handle({
+        pid: p.id,
+        key: mediaKey(room, p),
+        op: msg.op,
+        data: msg.data,
+        canScreen: !!p.screen,
+        notify: (pids, event) => pids.forEach((id) => send(sockets.get(id), { t: "sfu-event", ...event })),
+      });
+      reply({ ok: true, data });
+    } catch (err) {
+      reply({ ok: false, error: err instanceof SfuError ? err.message : "failed" });
+    }
   }
 
   function onLeave(ws) {
@@ -112,7 +142,7 @@ export function createHub({ store, ice = { iceServers: [] } }) {
     broadcast(room);
   }
 
-  const handlers = { join: onJoin, act: onAct, signal: onSignal, leave: onLeave };
+  const handlers = { join: onJoin, act: onAct, sfu: onSfu, leave: onLeave };
 
   function handleConnection(ws) {
     ws.seat = null;
@@ -134,6 +164,7 @@ export function createHub({ store, ice = { iceServers: [] } }) {
       const seat = ws.seat;
       if (!seat || sockets.get(seat.pid) !== ws) return;
       sockets.delete(seat.pid);
+      sfu.closePeer(seat.pid);
       const room = rooms.get(seat.code);
       if (!room) return;
       disconnect(room, seat.pid, Date.now());
@@ -149,6 +180,7 @@ export function createHub({ store, ice = { iceServers: [] } }) {
         if (!emptySince.has(room.code)) emptySince.set(room.code, now);
         else if (now - emptySince.get(room.code) >= GRACE_MS) rooms.delete(room.code);
       } else if (changed) {
+        syncMedia(room);
         broadcast(room);
       }
     }

@@ -95,40 +95,6 @@ describe("ICE config", () => {
   });
 });
 
-describe("signalling relay", () => {
-  test("signals reach an admitted peer in the same room, with the sender id", async () => {
-    const { host, guest, hostId } = await hostAndGuest();
-    const gj = await guest.next(isT("joined"));
-    await host.next(stateWith(2));
-    host.send({ t: "signal", to: gj.you, data: { sdp: "offer" } });
-    assert.deepEqual(await guest.next(isT("signal")), { t: "signal", from: hostId, data: { sdp: "offer" } });
-    host.close();
-    guest.close();
-  });
-
-  test("signals to someone still waiting are dropped", async () => {
-    const { host, guest } = await hostAndGuest({ waitingRoom: true });
-    const w = await guest.next(isT("waiting"));
-    host.send({ t: "signal", to: w.you, data: { sdp: "x" } });
-    await assert.rejects(guest.next(isT("signal"), 300));
-    host.close();
-    guest.close();
-  });
-
-  test("signals across breakout rooms are dropped", async () => {
-    const { host, guest } = await hostAndGuest();
-    const gj = await guest.next(isT("joined"));
-    host.send({ t: "act", action: { type: "breakout.create", count: 1 } });
-    host.send({ t: "act", action: { type: "breakout.assign", id: gj.you, roomId: "b1" } });
-    host.send({ t: "act", action: { type: "breakout.open" } });
-    await guest.next(isT("state", (x) => x.room.breakouts.open));
-    host.send({ t: "signal", to: gj.you, data: { sdp: "x" } });
-    await assert.rejects(guest.next(isT("signal"), 300));
-    host.close();
-    guest.close();
-  });
-});
-
 describe("reconnect", () => {
   test("resuming with the session within grace keeps the same seat", async () => {
     const { m, host, guest } = await hostAndGuest();

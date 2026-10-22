@@ -13,7 +13,7 @@
 
 export const GRACE_MS = 30_000;
 export const BREAKOUT_CLOSE_MS = 30_000;
-export const MAX_PARTICIPANTS = 12;
+export const MAX_PARTICIPANTS = 50;
 export const REACTIONS = ["👍", "👏", "😂", "😮", "❤️", "🎉", "🤔", "👎"];
 
 const CHAT_MAX = 2000;

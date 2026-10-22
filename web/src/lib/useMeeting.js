@@ -7,7 +7,7 @@ import { levelMeter } from "@/lib/audio.js";
 import { downloadBlob, louder, wantedPeers } from "@/lib/helpers.js";
 import { clientId, prefs } from "@/lib/local.js";
 import { getScreenTrack } from "@/lib/media.js";
-import { createMesh } from "@/lib/mesh.js";
+import { createSfuMedia } from "@/lib/sfu-client.js";
 import { startRecording } from "@/lib/recorder.js";
 import { connectRoom } from "@/lib/socket.js";
 
@@ -16,10 +16,10 @@ const SPEAKING = 0.04;
 const recordingName = (code) => `yac-meet-${code}-${new Date().toISOString().slice(0, 16).replace(":", "")}.webm`;
 
 /*
- * Socket ─► room snapshot ─► mesh.sync(wanted peers)
- *        ─► signal ─► mesh.handleSignal
+ * Socket ─► room snapshot ─► rtc.sync(people still here)
+ *        ─► sfu-event ─► rtc.handleEvent (new / closed producers, reset)
  *        ─► event  ─► toasts, reactions, media changes asked by a host
- * Local media tracks ─► mesh senders; mic/cam state ─► server (media action)
+ * Local media tracks ─► media-server producers; mic/cam state ─► server (media action)
  */
 export function useMeeting({ code, name, media, enabled, signedIn }) {
   const { notify } = useNotifications();
@@ -39,7 +39,7 @@ export function useMeeting({ code, name, media, enabled, signedIn }) {
   const captionLang = prefs().captionLang ?? defaultCaptionLang();
 
   const socket = useRef(null);
-  const mesh = useRef(null);
+  const rtc = useRef(null);
   const screenTrack = useRef(null);
   const serverScreen = useRef(null);
   const serverRecordingMine = useRef(false);
@@ -58,7 +58,7 @@ export function useMeeting({ code, name, media, enabled, signedIn }) {
     if (!screenTrack.current) return;
     screenTrack.current.stop();
     screenTrack.current = null;
-    mesh.current?.setTrack("screen", null);
+    rtc.current?.setTrack("screen", null);
     setSharing(false);
     socket.current?.act({ type: "screen", streamId: null });
   }, []);
@@ -81,19 +81,18 @@ export function useMeeting({ code, name, media, enabled, signedIn }) {
     setPhase("connecting");
     setGoneReason(null);
     setRoom(null);
-    let meshId = null;
+    let mediaId = null;
     let ice = { iceServers: [] };
     const relayOnly = new URLSearchParams(location.search).get("relay") === "1";
     const iceFrom = (msg) => ({ iceServers: msg.ice?.iceServers ?? [], iceTransportPolicy: relayOnly ? "relay" : "all" });
     const say = (...a) => notifyRef.current(...a);
 
-    const freshMesh = (id) => {
-      mesh.current?.close();
+    const freshMedia = (id) => {
+      rtc.current?.close();
       setRemotes({});
-      meshId = id;
-      mesh.current = createMesh({
-        myId: id,
-        signal: (to, data) => socket.current?.signal(to, data),
+      mediaId = id;
+      rtc.current = createSfuMedia({
+        request: (op, data) => socket.current.request(op, data),
         ice,
         onRemote: (peerId, streams) =>
           setRemotes((r) => {
@@ -103,13 +102,14 @@ export function useMeeting({ code, name, media, enabled, signedIn }) {
             return next;
           }),
       });
-      mesh.current.setTrack("audio", mediaRef.current.audioTrack);
-      mesh.current.setTrack("video", mediaRef.current.videoTrack);
+      rtc.current.setTrack("audio", mediaRef.current.audioTrack);
+      rtc.current.setTrack("video", mediaRef.current.videoTrack);
+      rtc.current.start();
     };
 
     const shutdown = (reason) => {
-      mesh.current?.close();
-      mesh.current = null;
+      rtc.current?.close();
+      rtc.current = null;
       setRemotes({});
       stopShare();
       stopRecording();
@@ -178,12 +178,13 @@ export function useMeeting({ code, name, media, enabled, signedIn }) {
     const onState = (next) => {
       setRoom(next);
       setPhase("in");
-      if (meshId !== next.you) freshMesh(next.you);
-      mesh.current.sync(wantedPeers(next));
+      if (mediaId !== next.you) freshMedia(next.you);
+      rtc.current.sync(wantedPeers(next));
       const me = next.participants.find((p) => p.id === next.you);
       if (!me) return;
       if (serverScreen.current && !me.screen) stopShare();
       else if (me.screen && !screenTrack.current) socket.current?.act({ type: "screen", streamId: null });
+      else if (me.screen && !serverScreen.current) rtc.current.setTrack("screen", screenTrack.current);
       serverScreen.current = me.screen;
       const mine = next.recording?.by === me.id;
       if (serverRecordingMine.current && !mine) stopRecording();
@@ -202,7 +203,7 @@ export function useMeeting({ code, name, media, enabled, signedIn }) {
         switch (msg.t) {
           case "joined":
             ice = iceFrom(msg);
-            if (msg.resumed || meshId !== msg.you) freshMesh(msg.you);
+            if (msg.resumed || mediaId !== msg.you) freshMedia(msg.you);
             setPhase("in");
             break;
           case "waiting":
@@ -212,8 +213,8 @@ export function useMeeting({ code, name, media, enabled, signedIn }) {
           case "state":
             onState(msg.room);
             break;
-          case "signal":
-            mesh.current?.handleSignal(msg.from, msg.data);
+          case "sfu-event":
+            rtc.current?.handleEvent(msg);
             break;
           case "event":
             onEvent(msg);
@@ -237,16 +238,16 @@ export function useMeeting({ code, name, media, enabled, signedIn }) {
     return () => {
       socket.current?.close();
       socket.current = null;
-      mesh.current?.close();
-      mesh.current = null;
+      rtc.current?.close();
+      rtc.current = null;
       stopShare();
       stopRecording();
     };
   }, [enabled, code, name, stopShare, stopRecording]);
 
   useEffect(() => {
-    mesh.current?.setTrack("audio", media.audioTrack);
-    mesh.current?.setTrack("video", media.videoTrack);
+    rtc.current?.setTrack("audio", media.audioTrack);
+    rtc.current?.setTrack("video", media.videoTrack);
   }, [media.audioTrack, media.videoTrack]);
 
   const me = room?.participants.find((p) => p.id === room.you) ?? null;
@@ -344,9 +345,8 @@ export function useMeeting({ code, name, media, enabled, signedIn }) {
       const track = await getScreenTrack();
       screenTrack.current = track;
       track.onended = stopShare;
-      mesh.current?.setTrack("screen", track);
       setSharing(true);
-      socket.current?.act({ type: "screen", streamId: mesh.current?.screenStreamId ?? "screen" });
+      socket.current?.act({ type: "screen", streamId: "screen" });
     } catch (err) {
       if (err?.name !== "NotAllowedError") notify(T.shareFailed, "error");
     }
@@ -392,8 +392,8 @@ export function useMeeting({ code, name, media, enabled, signedIn }) {
 
   const leave = useCallback(() => {
     socket.current?.leave();
-    mesh.current?.close();
-    mesh.current = null;
+    rtc.current?.close();
+    rtc.current = null;
     setRemotes({});
     stopShare();
     stopRecording();

@@ -2,9 +2,9 @@ import { expect, test } from "@playwright/test";
 import { signUp, startInstantMeeting } from "./helpers.js";
 
 /*
- * Relay-only: both people open the link with ?relay=1, so the browsers may
- * only use the server's own TURN relay. Passing proves media flows through
- * the relay on this Mac, with no outside services.
+ * Relay-only: both people open the link with ?relay=1, so each browser may
+ * only reach the media server through our own TURN relay. Passing proves
+ * media flows browser → relay → media server, all on this Mac.
  */
 
 const capturePeers = () => {
@@ -20,14 +20,14 @@ const capturePeers = () => {
 
 const liveVideos = (page) => page.evaluate(() => [...document.querySelectorAll('[data-testid="tile"] video')].filter((v) => v.videoWidth > 0 && !v.paused).length);
 
-const selectedCandidateTypes = (page) =>
+const localCandidateTypes = (page) =>
   page.evaluate(async () => {
     const types = [];
     for (const pc of window.__pcs) {
       const stats = [...(await pc.getStats()).values()];
       const byId = Object.fromEntries(stats.map((r) => [r.id, r]));
       const pair = stats.find((r) => r.type === "candidate-pair" && r.state === "succeeded" && r.nominated);
-      if (pair) types.push(byId[pair.localCandidateId].candidateType, byId[pair.remoteCandidateId].candidateType);
+      if (pair) types.push(byId[pair.localCandidateId].candidateType);
     }
     return types;
   });
@@ -52,7 +52,7 @@ test("media flows through the built-in relay when direct paths are not allowed",
 
   await expect.poll(() => liveVideos(host), { timeout: 20_000 }).toBe(2);
   await expect.poll(() => liveVideos(guest), { timeout: 20_000 }).toBe(2);
-  const types = await selectedCandidateTypes(host);
+  const types = await localCandidateTypes(host);
   expect(types.length).toBeGreaterThan(0);
   expect(types.every((t) => t === "relay")).toBe(true);
 

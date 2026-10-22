@@ -9,6 +9,8 @@ export function connectRoom({ code, clientId, name, audio, video, onMessage, onS
   let attempt = 0;
   let stopped = false;
   let timer = null;
+  let seq = 0;
+  const pending = new Map();
 
   const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
 
@@ -22,6 +24,13 @@ export function connectRoom({ code, clientId, name, audio, video, onMessage, onS
     };
     ws.onmessage = (e) => {
       const msg = JSON.parse(e.data);
+      if (msg.t === "sfu") {
+        const p = pending.get(msg.id);
+        pending.delete(msg.id);
+        if (msg.ok) p?.resolve(msg.data);
+        else p?.reject(new Error(msg.error));
+        return;
+      }
       if (msg.t === "joined" || msg.t === "waiting") {
         attempt = 0;
         remember(msg.session);
@@ -34,6 +43,8 @@ export function connectRoom({ code, clientId, name, audio, video, onMessage, onS
       onMessage(msg);
     };
     ws.onclose = () => {
+      for (const p of pending.values()) p.reject(new Error("closed"));
+      pending.clear();
       if (stopped) return onStatus("closed");
       onStatus("reconnecting");
       timer = setTimeout(open, backoff(attempt++));
@@ -45,7 +56,14 @@ export function connectRoom({ code, clientId, name, audio, video, onMessage, onS
   const send = (msg) => ws?.readyState === 1 && ws.send(JSON.stringify(msg));
   return {
     act: (action) => send({ t: "act", action }),
-    signal: (to, data) => send({ t: "signal", to, data }),
+    request(op, data) {
+      if (ws?.readyState !== 1) return Promise.reject(new Error("closed"));
+      const id = ++seq;
+      return new Promise((resolve, reject) => {
+        pending.set(id, { resolve, reject });
+        ws.send(JSON.stringify({ t: "sfu", id, op, data }));
+      });
+    },
     leave() {
       send({ t: "leave" });
       this.close();

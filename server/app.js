@@ -5,6 +5,7 @@ import { parseCode } from "../shared/codes.js";
 import { openAccounts, SESSION_IDLE_MS } from "./accounts.js";
 import { createHub } from "./hub.js";
 import { openStore } from "./store.js";
+import { startSfu } from "./sfu.js";
 import { startTurn } from "./turn.js";
 import { openVault } from "./vault.js";
 import { MAX_CHUNK, MIME_TYPES, openRecordings } from "./recordings.js";
@@ -95,7 +96,7 @@ function startsAtFrom(value) {
   return d.toISOString();
 }
 
-export async function startServer({ port, host = "127.0.0.1", dataDir, turn: turnOptions }) {
+export async function startServer({ port, host = "127.0.0.1", dataDir, turn: turnOptions, sfu: sfuOptions = {} }) {
   const vault = openVault(dataDir);
   const store = openStore(dataDir, vault);
   const accounts = openAccounts(dataDir);
@@ -105,7 +106,8 @@ export async function startServer({ port, host = "127.0.0.1", dataDir, turn: tur
   sweepTimer.unref();
   const names = localHostnames();
   const turn = turnOptions ? await startTurn(turnOptions) : null;
-  const hub = createHub({ store, ice: { iceServers: turn?.iceServers ?? [] } });
+  const sfu = await startSfu(sfuOptions);
+  const hub = createHub({ store, sfu, ice: { iceServers: turn?.iceServers ?? [] } });
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
   wss.on("connection", (ws, req) => {
     ws.user = accounts.session(cookieValue(req));
@@ -281,6 +283,7 @@ export async function startServer({ port, host = "127.0.0.1", dataDir, turn: tur
   return {
     port: server.address().port,
     hub,
+    sfu,
     accounts,
     recordings,
     store,
@@ -290,6 +293,7 @@ export async function startServer({ port, host = "127.0.0.1", dataDir, turn: tur
         hub.close();
         clearInterval(sweepTimer);
         turn?.stop();
+        sfu.close();
         for (const ws of wss.clients) ws.terminate();
         server.close(() => resolve());
         server.closeAllConnections?.();
