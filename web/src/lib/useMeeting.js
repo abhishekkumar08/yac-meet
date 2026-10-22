@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useNotifications } from "@kasumi/ui";
 import { COPY } from "@/copy.js";
 import { api } from "@/lib/api.js";
+import { defaultCaptionLang, installSpeech, speechStatus, startTranscriber } from "@/lib/captions.js";
 import { levelMeter } from "@/lib/audio.js";
-import { louder, wantedPeers } from "@/lib/helpers.js";
-import { clientId } from "@/lib/local.js";
+import { downloadBlob, louder, wantedPeers } from "@/lib/helpers.js";
+import { clientId, prefs } from "@/lib/local.js";
 import { getScreenTrack } from "@/lib/media.js";
 import { createMesh } from "@/lib/mesh.js";
 import { startRecording } from "@/lib/recorder.js";
@@ -31,6 +32,10 @@ export function useMeeting({ code, name, media, enabled, signedIn }) {
   const [reactions, setReactions] = useState([]);
   const [sharing, setSharing] = useState(false);
   const [recording, setRecording] = useState(false);
+  const [captionLines, setCaptionLines] = useState({});
+  const [transcript, setTranscript] = useState([]);
+  const [speech, setSpeech] = useState("idle");
+  const captionLang = prefs().captionLang ?? defaultCaptionLang();
 
   const socket = useRef(null);
   const mesh = useRef(null);
@@ -148,6 +153,10 @@ export function useMeeting({ code, name, media, enabled, signedIn }) {
           break;
         case "breakoutOpened":
           say(T.breakoutOpened, "info");
+          break;
+        case "caption":
+          setCaptionLines((lines) => ({ ...lines, [e.from]: { name: e.name, text: e.text, final: e.final, at: Date.now() } }));
+          if (e.final) setTranscript((t) => [...t, { name: e.name, text: e.text, at: Date.now() }]);
           break;
         default:
       }
@@ -268,6 +277,42 @@ export function useMeeting({ code, name, media, enabled, signedIn }) {
     };
   }, [phase, myId]);
 
+  /* Captions: once anyone in my room has them on, my browser captions my own voice on-device. */
+  const captionsWanted = !!me && !!room?.participants.some((p) => p.captions && p.breakout === me.breakout);
+
+  useEffect(() => {
+    if (captionsWanted && speech === "idle") speechStatus(captionLang).then(setSpeech);
+  }, [captionsWanted, speech, captionLang]);
+
+  useEffect(() => {
+    if (!captionsWanted || speech !== "available" || !media.micOn || !media.audioTrack) return undefined;
+    let lastSent = 0;
+    const t = startTranscriber({
+      lang: captionLang,
+      track: media.audioTrack,
+      onText: (text, final) => {
+        const now = Date.now();
+        if (!final && now - lastSent < 300) return;
+        lastSent = now;
+        socket.current?.act({ type: "caption", text: text.slice(-300), final });
+      },
+    });
+    return () => t.stop();
+  }, [captionsWanted, speech, media.micOn, media.audioTrack, captionLang]);
+
+  const downloadSpeech = useCallback(async () => {
+    setSpeech("downloading");
+    await installSpeech(captionLang).catch(() => {});
+    setSpeech(await speechStatus(captionLang));
+  }, [captionLang]);
+
+  const toggleCaptions = useCallback(() => socket.current?.act({ type: "captions", on: !me?.captions }), [me?.captions]);
+
+  const saveTranscript = useCallback(() => {
+    const lines = transcript.map((l) => `[${new Date(l.at).toLocaleTimeString()}] ${l.name}: ${l.text}`).join("\n");
+    downloadBlob(new Blob([`${room?.title ?? "Meeting"} (${code})\n\n${lines}\n`], { type: "text/plain" }), `yac-meet-${code}-transcript.txt`);
+  }, [transcript, room?.title, code]);
+
   /* People who join after recording starts are mixed in too. */
   useEffect(() => {
     if (!recording) return;
@@ -347,6 +392,13 @@ export function useMeeting({ code, name, media, enabled, signedIn }) {
     reactions,
     sharing,
     recording,
+    captionLines,
+    transcript,
+    speech,
+    captionsWanted,
+    toggleCaptions,
+    downloadSpeech,
+    saveTranscript,
     act,
     startShare,
     stopShare,

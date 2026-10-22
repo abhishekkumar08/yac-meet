@@ -21,6 +21,8 @@ import {
   Hand,
   EyeOff,
   Eye,
+  FileText,
+  Subtitles,
 } from "lucide-react";
 import { Badge, Button, IconButton, Menu, Popover } from "@kasumi/ui";
 import { CamToggle, MicToggle } from "@/components/MediaToggles.jsx";
@@ -75,6 +77,7 @@ export function ControlBar({ m, media, panel, setPanel, onLeave, openDialog, onR
     { label: hideSelf ? C.showSelf : C.hideSelf, icon: hideSelf ? Eye : EyeOff, onSelect: () => setHideSelf(!hideSelf) },
     ...(isHost || m.recording ? [{ label: m.recording ? C.stopRecord : C.record, icon: CircleDot, onSelect: onRecord }] : []),
     { label: C.settings, icon: Settings, onSelect: () => openDialog("settings") },
+    ...(m.transcript.length ? [{ label: C.saveTranscript, icon: FileText, onSelect: m.saveTranscript }] : []),
     { label: C.shortcuts, icon: Keyboard, onSelect: () => openDialog("shortcuts") },
   ];
 
@@ -87,6 +90,7 @@ export function ControlBar({ m, media, panel, setPanel, onLeave, openDialog, onR
         {canShare && (
           <IconButton size="lg" icon={MonitorUp} label={m.sharing ? C.stopShare : C.share} variant="secondary" pressed={m.sharing} className="rounded-full" onClick={m.sharing ? m.stopShare : m.startShare} />
         )}
+        <IconButton size="lg" icon={Subtitles} label={me.captions ? C.captionsOff : C.captionsOn} variant="secondary" pressed={!!me.captions} className="rounded-full" onClick={m.toggleCaptions} data-testid="captions-toggle" />
         <Popover
           label={C.react}
           trigger={<IconButton size="lg" icon={Smile} label={C.react} variant="secondary" className="rounded-full" />}

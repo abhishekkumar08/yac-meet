@@ -12,7 +12,7 @@ import { People } from "@/components/panels/People.jsx";
 import { Polls } from "@/components/panels/Polls.jsx";
 import { QA } from "@/components/panels/QA.jsx";
 import { COPY } from "@/copy.js";
-import { useCountdown } from "@/lib/hooks.js";
+import { useCountdown, useNow } from "@/lib/hooks.js";
 import { prefs, savePrefs } from "@/lib/local.js";
 import { isMod } from "@shared/room.js";
 
@@ -40,6 +40,36 @@ function AudioSink({ stream, speakerId }) {
     if (speakerId && ref.current.setSinkId) ref.current.setSinkId(speakerId).catch(() => {});
   }, [speakerId]);
   return <audio ref={ref} autoPlay data-testid="remote-audio" />;
+}
+
+function Captions({ m }) {
+  const now = useNow(1000);
+  const lines = Object.entries(m.captionLines)
+    .filter(([, l]) => now - l.at < 6000)
+    .sort((a, b) => a[1].at - b[1].at)
+    .slice(-2);
+  const K = COPY.captions;
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-4 flex flex-col items-center gap-2 px-4" aria-live="polite" data-testid="captions">
+      {m.me.captions &&
+        lines.map(([from, l]) => (
+          <p key={from} className="max-w-3xl rounded-lg bg-surface-inverse/80 px-4 py-2 text-lg text-fg-inverse">
+            <span className="font-semibold">{l.name}: </span>
+            {l.text}
+          </p>
+        ))}
+      {m.captionsWanted && m.speech === "downloadable" && (
+        <div className="pointer-events-auto flex max-w-xl flex-wrap items-center gap-3 rounded-xl bg-surface px-4 py-3 shadow-overlay">
+          <p className="flex-1 text-sm text-fg">{K.downloadBody}</p>
+          <Button size="sm" onClick={m.downloadSpeech}>
+            {K.download}
+          </Button>
+        </div>
+      )}
+      {m.captionsWanted && m.speech === "downloading" && <p className="rounded-lg bg-surface px-3 py-2 text-sm text-fg shadow-overlay">{K.downloading}</p>}
+      {m.me.captions && (m.speech === "unsupported" || m.speech === "unavailable") && <p className="rounded-lg bg-surface px-3 py-2 text-sm text-fg-muted shadow-overlay">{K.unsupported}</p>}
+    </div>
+  );
 }
 
 function Reactions({ reactions, room }) {
@@ -109,6 +139,8 @@ export function Meeting({ m, media }) {
       } else if (e.ctrlKey && e.metaKey && key === "p") {
         e.preventDefault();
         setPanel("people");
+      } else if (!mod && key === "c") {
+        m.toggleCaptions();
       } else if (e.key === "?") {
         setDialog("shortcuts");
       } else if (e.code === "Space" && !e.repeat && !media.micOn && !mod) {
@@ -177,6 +209,7 @@ export function Meeting({ m, media }) {
               <p className="text-sm text-fg-muted">{S.aloneHint}</p>
             </div>
           )}
+          <Captions m={m} />
           <Reactions reactions={m.reactions} room={room} />
         </main>
         {Panel && (

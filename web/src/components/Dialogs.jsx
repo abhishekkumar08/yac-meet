@@ -1,10 +1,25 @@
-import { Kbd, Modal, RadioGroup, Switch, Tabs } from "@kasumi/ui";
+import { useState } from "react";
+import { Kbd, Modal, RadioGroup, SelectMenu, Switch, Tabs } from "@kasumi/ui";
 import { DevicePickers } from "@/components/DevicePickers.jsx";
 import { EffectsPicker } from "@/components/EffectsPicker.jsx";
 import { StreamVideo } from "@/components/VideoTile.jsx";
 import { COPY } from "@/copy.js";
+import { CAPTION_LANGS, defaultCaptionLang } from "@/lib/captions.js";
+import { prefs, savePrefs } from "@/lib/local.js";
 
 const S = COPY.settings;
+
+function CaptionLanguage() {
+  const [lang, setLang] = useState(prefs().captionLang ?? defaultCaptionLang());
+  return (
+    <SelectMenu
+      label={COPY.captions.language}
+      options={CAPTION_LANGS.map((l) => ({ value: l, label: new Intl.DisplayNames([l], { type: "language" }).of(l) }))}
+      value={lang}
+      onChange={(v) => (setLang(v), savePrefs({ captionLang: v }))}
+    />
+  );
+}
 
 export function SettingsDialog({ open, onClose, media, hideSelf, setHideSelf, initialTab = "audio" }) {
   return (
@@ -20,6 +35,7 @@ export function SettingsDialog({ open, onClose, media, hideSelf, setHideSelf, in
               <div className="flex flex-col gap-4 pt-4">
                 <DevicePickers media={media} />
                 <Switch label={S.noise} description={S.noiseHint} checked={media.noiseSuppression} onChange={media.setNoiseSuppression} />
+                <CaptionLanguage />
               </div>
             ),
           },

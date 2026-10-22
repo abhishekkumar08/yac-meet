@@ -101,6 +101,8 @@ export function join(room, { clientId, name, isOwner = false, userId = null, aud
     mayUnmute: false,
     reactions: [],
     sends: [],
+    captionTimes: [],
+    captions: false,
   };
   if (isOwner) {
     for (const other of room.participants.values()) if (other.role === "host") other.role = "cohost";
@@ -162,9 +164,9 @@ export function expire(room, now) {
   return done([], changed);
 }
 
-function limit(list, now) {
+function limit(list, now, max = 5) {
   const recent = list.filter((t) => now - t < 1000);
-  if (recent.length >= 5) return { list: recent, ok: false };
+  if (recent.length >= max) return { list: recent, ok: false };
   return { list: [...recent, now], ok: true };
 }
 
@@ -230,6 +232,21 @@ const ACTIONS = {
     room.chat.push({ id: uid(), from: p.id, fromName: p.name, to: to?.id ?? null, toName: to?.name ?? null, text, ts: now, breakout: p.breakout });
     if (room.chat.length > CHAT_KEEP) room.chat.shift();
     return done();
+  }],
+
+  captions: [SELF, (room, p, a) => {
+    p.captions = !!a.on;
+    return done();
+  }],
+
+  caption: [SELF, (room, p, a, now) => {
+    const text = cleanText(a.text, 300);
+    if (!text) return INVALID;
+    const { list, ok } = limit(p.captionTimes, now, 10);
+    p.captionTimes = list;
+    if (!ok) return { error: "rate_limited" };
+    const to = inside(room).filter((o) => o.breakout === p.breakout).map((o) => o.id);
+    return done([eventTo(to, { kind: "caption", from: p.id, name: p.name, text, final: !!a.final })], false);
   }],
 
   rename: [SELF, (room, p, a) => {
@@ -482,6 +499,7 @@ export function view(room, viewerId) {
       audio: p.audio,
       video: p.video,
       hand: p.hand,
+      captions: p.captions,
       screen: p.screen,
       breakout: p.breakout,
       assigned: mod || p.id === viewerId ? p.assigned : null,
