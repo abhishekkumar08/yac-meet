@@ -2,13 +2,14 @@ import { useState } from "react";
 import { Check, ThumbsUp } from "lucide-react";
 import { Badge, Button, Card, Textarea } from "@kasumi/ui";
 import { COPY } from "@/copy.js";
+import { isMod } from "@shared/room.js";
 
 const Q = COPY.qa;
 
 export function QA({ m }) {
   const { room, me } = m;
   const [text, setText] = useState("");
-  const isMod = me.role !== "guest";
+  const mod = isMod(me);
   const sorted = [...room.questions].sort((a, b) => a.answered - b.answered || b.upvotes - a.upvotes || a.ts - b.ts);
 
   const ask = (e) => {
@@ -38,7 +39,7 @@ export function QA({ m }) {
               <Button size="xs" variant={q.upvoted ? "secondary" : "ghost"} aria-pressed={q.upvoted} onClick={() => m.act({ type: "qa.upvote", qid: q.id })}>
                 <ThumbsUp className="h-3.5 w-3.5" aria-hidden="true" /> {q.upvotes} <span className="sr-only">{Q.upvote}</span>
               </Button>
-              {isMod && (
+              {mod && (
                 <Button size="xs" variant="ghost" onClick={() => m.act({ type: "qa.answer", qid: q.id })}>
                   <Check className="h-3.5 w-3.5" aria-hidden="true" /> {q.answered ? Q.markOpen : Q.markAnswered}
                 </Button>

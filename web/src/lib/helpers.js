@@ -68,3 +68,15 @@ export function wantedPeers(room) {
   const me = room.participants.find((p) => p.id === room.you);
   return room.participants.filter((p) => p.id !== room.you && p.connected && p.breakout === (me?.breakout ?? null)).map((p) => p.id);
 }
+
+const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+export const formatTime = (ts) => timeFormat.format(new Date(ts));
+
+export function downloadBlob(blob, fileName) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}

@@ -6,20 +6,13 @@ import { parseCode } from "@shared/codes.js";
 import { Logo } from "@/brand/Logo.jsx";
 import { COPY } from "@/copy.js";
 import { createMeeting, fetchMeetings, meetingUrl } from "@/lib/api.js";
-import { toIcs } from "@/lib/helpers.js";
+import { downloadBlob, toIcs } from "@/lib/helpers.js";
+import { useCopy } from "@/lib/hooks.js";
 import { forget, personalRoom, recent, remember, savePersonalRoom, saveHostKey } from "@/lib/local.js";
 
 const C = COPY.home;
 
-function downloadIcs(meeting) {
-  const blob = new Blob([toIcs({ ...meeting, url: meetingUrl(meeting.code) })], { type: "text/calendar" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `${meeting.code}.ics`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 5000);
-}
+const downloadIcs = (meeting) => downloadBlob(new Blob([toIcs({ ...meeting, url: meetingUrl(meeting.code) })], { type: "text/calendar" }), `${meeting.code}.ics`);
 
 function when(iso) {
   return new Date(iso).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
@@ -47,9 +40,8 @@ export function Home() {
       .catch(() => {});
   }, [list, personal]);
 
-  const copy = (code) => {
-    navigator.clipboard?.writeText(meetingUrl(code)).then(() => notify(C.copied, "success"), () => {});
-  };
+  const copyText = useCopy();
+  const copy = (code) => copyText(meetingUrl(code), C.copied);
 
   async function create(body) {
     setBusy(true);

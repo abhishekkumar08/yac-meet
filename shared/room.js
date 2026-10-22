@@ -18,6 +18,7 @@ export const REACTIONS = ["👍", "👏", "😂", "😮", "❤️", "🎉", "�
 
 const CHAT_MAX = 2000;
 const CHAT_KEEP = 500;
+const QA_KEEP = 200;
 const NAME_MAX = 40;
 const SETTINGS = {
   waitingRoom: "bool",
@@ -29,11 +30,11 @@ const SETTINGS = {
 };
 
 const uid = () => crypto.randomUUID().slice(0, 12);
-const done = (effects = []) => ({ effects });
+const done = (effects = [], changed = true) => ({ effects, changed });
 const FORBIDDEN = { error: "forbidden" };
 const INVALID = { error: "invalid" };
 
-export function createRoom({ code, title, hostKeyHash }) {
+export function createRoom({ code, title, hostKeyHash, banned = [] }) {
   return {
     code,
     title: title || "Meeting",
@@ -43,7 +44,7 @@ export function createRoom({ code, title, hostKeyHash }) {
     locked: false,
     settings: { waitingRoom: false, chat: "all", screenShare: "all", allowUnmute: true, allowRename: true, selfSelectBreakout: false },
     participants: new Map(),
-    banned: new Set(),
+    banned: new Set(banned),
     chat: [],
     polls: [],
     questions: [],
@@ -60,7 +61,7 @@ function cleanText(s, max) {
 }
 
 const cleanName = (s) => (typeof s === "string" && s.trim() ? s.trim().slice(0, NAME_MAX) : null);
-const isMod = (p) => p.role === "host" || p.role === "cohost";
+export const isMod = (p) => p.role === "host" || p.role === "cohost";
 const inside = (room) => [...room.participants.values()].filter((p) => p.state === "in");
 const mods = (room) => inside(room).filter(isMod).map((p) => p.id);
 const byJoin = (a, b) => a.joinedAt - b.joinedAt;
@@ -88,7 +89,7 @@ export function join(room, { clientId, name, isHostKey = false, audio = false, v
     name: clean,
     role: "guest",
     state: waiting ? "waiting" : "in",
-    audio: !!audio,
+    audio: !!audio && (isHostKey || room.settings.allowUnmute),
     video: !!video,
     hand: null,
     screen: null,
@@ -99,6 +100,7 @@ export function join(room, { clientId, name, isHostKey = false, audio = false, v
     joinedAt: now,
     mayUnmute: false,
     reactions: [],
+    sends: [],
   };
   if (isHostKey) {
     for (const other of room.participants.values()) if (other.role === "host") other.role = "cohost";
@@ -135,7 +137,7 @@ export function leave(room, id) {
 
 export function disconnect(room, id, now) {
   const p = room.participants.get(id);
-  if (p) Object.assign(p, { connected: false, disconnectedAt: now });
+  if (p) Object.assign(p, { connected: false, disconnectedAt: now, screen: null });
 }
 
 export function reconnect(room, id) {
@@ -144,15 +146,32 @@ export function reconnect(room, id) {
 }
 
 export function expire(room, now) {
+  let changed = false;
   for (const p of [...room.participants.values()]) {
-    if (!p.connected && now - p.disconnectedAt >= GRACE_MS) leave(room, p.id);
+    if (!p.connected && now - p.disconnectedAt >= GRACE_MS) {
+      leave(room, p.id);
+      changed = true;
+    }
   }
   const b = room.breakouts;
   if (b.closesAt !== null && now >= b.closesAt) {
     for (const p of room.participants.values()) Object.assign(p, { breakout: null, screen: null });
     Object.assign(b, { open: false, closesAt: null });
+    changed = true;
   }
-  return done();
+  return done([], changed);
+}
+
+function limit(list, now) {
+  const recent = list.filter((t) => now - t < 1000);
+  if (recent.length >= 5) return { list: recent, ok: false };
+  return { list: [...recent, now], ok: true };
+}
+
+function spend(p, now) {
+  const { list, ok } = limit(p.sends, now);
+  p.sends = list;
+  return ok;
 }
 
 /* ---------- actions ---------- */
@@ -180,10 +199,10 @@ const ACTIONS = {
 
   react: [SELF, (room, p, a, now) => {
     if (!REACTIONS.includes(a.emoji)) return INVALID;
-    p.reactions = p.reactions.filter((t) => now - t < 1000);
-    if (p.reactions.length >= 5) return { error: "rate_limited" };
-    p.reactions.push(now);
-    return done([eventTo("all", { kind: "reaction", from: p.id, emoji: a.emoji })]);
+    const { list, ok } = limit(p.reactions, now);
+    p.reactions = list;
+    if (!ok) return { error: "rate_limited" };
+    return done([eventTo("all", { kind: "reaction", from: p.id, emoji: a.emoji })], false);
   }],
 
   screen: [SELF, (room, p, a) => {
@@ -207,6 +226,7 @@ const ACTIONS = {
       if (room.settings.chat === "off") return FORBIDDEN;
       if (room.settings.chat === "hosts" && !(to && isMod(to))) return FORBIDDEN;
     }
+    if (!spend(p, now)) return { error: "rate_limited" };
     room.chat.push({ id: uid(), from: p.id, fromName: p.name, to: to?.id ?? null, toName: to?.name ?? null, text, ts: now, breakout: p.breakout });
     if (room.chat.length > CHAT_KEEP) room.chat.shift();
     return done();
@@ -231,7 +251,9 @@ const ACTIONS = {
   "qa.ask": [SELF, (room, p, a, now) => {
     const text = cleanText(a.text, 500);
     if (!text) return INVALID;
+    if (!spend(p, now)) return { error: "rate_limited" };
     room.questions.push({ id: uid(), from: p.id, fromName: p.name, text, upvotes: [], answered: false, ts: now });
+    if (room.questions.length > QA_KEEP) room.questions.shift();
     return done();
   }],
 
@@ -411,7 +433,9 @@ const ACTIONS = {
     return done([{ type: "end" }]);
   }],
 
-  record: [HOST, (room, p, a, now) => {
+  record: [SELF, (room, p, a, now) => {
+    const mayStop = p.role === "host" || room.recording?.by === p.id;
+    if (a.on ? p.role !== "host" : !mayStop) return FORBIDDEN;
     room.recording = a.on ? { by: p.id, since: now } : null;
     return done([eventTo("all", { kind: "recording", on: !!a.on })]);
   }],

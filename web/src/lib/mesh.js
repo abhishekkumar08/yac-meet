@@ -13,7 +13,7 @@
  */
 import { bitrateFor } from "@/lib/helpers.js";
 
-export function createMesh({ myId, signal, onRemote, onPeerState }) {
+export function createMesh({ myId, signal, onRemote }) {
   const peers = new Map();
   const camOut = new MediaStream();
   const screenOut = new MediaStream();
@@ -33,17 +33,23 @@ export function createMesh({ myId, signal, onRemote, onPeerState }) {
     }
   }
 
+  let lastCap = 0;
+
+  function capPeer(peer, cap) {
+    for (const [slot, sender] of senders(peer)) {
+      if (slot === "audio") continue;
+      const params = sender.getParameters();
+      if (!params.encodings?.length) continue;
+      params.encodings[0].maxBitrate = slot === "screen" ? Math.max(cap, 1_000_000) : cap;
+      sender.setParameters(params).catch(() => {});
+    }
+  }
+
   function applyBitrate() {
     const cap = bitrateFor(peers.size);
-    for (const peer of peers.values()) {
-      for (const [slot, sender] of senders(peer)) {
-        if (slot === "audio") continue;
-        const params = sender.getParameters();
-        if (!params.encodings?.length) continue;
-        params.encodings[0].maxBitrate = slot === "screen" ? Math.max(cap, 1_000_000) : cap;
-        sender.setParameters(params).catch(() => {});
-      }
-    }
+    if (cap === lastCap) return;
+    lastCap = cap;
+    for (const peer of peers.values()) capPeer(peer, cap);
   }
 
   function makePeer(id) {
@@ -79,7 +85,6 @@ export function createMesh({ myId, signal, onRemote, onPeerState }) {
     };
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === "failed") pc.restartIce();
-      onPeerState(id, pc.connectionState);
     };
     peers.set(id, peer);
     onRemote(id, { cam: peer.streams.cam, screen: peer.streams.screen });
@@ -100,14 +105,14 @@ export function createMesh({ myId, signal, onRemote, onPeerState }) {
           await pc.setLocalDescription();
           signal(from, { description: pc.localDescription });
         }
-        applyBitrate();
+        capPeer(peer, bitrateFor(peers.size));
       } else if (data.candidate) {
         await pc.addIceCandidate(data.candidate).catch((err) => {
           if (!peer.ignoreOffer) throw err;
         });
       }
-    } catch (err) {
-      onPeerState(from, `error: ${err.message}`);
+    } catch {
+      /* a stale description or candidate from a superseded negotiation; perfect negotiation recovers */
     }
   }
 
@@ -138,7 +143,6 @@ export function createMesh({ myId, signal, onRemote, onPeerState }) {
     sync,
     handleSignal,
     setTrack,
-    stats: async (id) => peers.get(id)?.pc.getStats(),
     close() {
       for (const peer of peers.values()) peer.pc.close();
       peers.clear();

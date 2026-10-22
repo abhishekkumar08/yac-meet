@@ -2,19 +2,20 @@ import { useState } from "react";
 import { Send, Shuffle } from "lucide-react";
 import { Button, Card, IconButton, Input, NumberStepper, SelectMenu } from "@kasumi/ui";
 import { COPY } from "@/copy.js";
+import { isMod } from "@shared/room.js";
 
 const B = COPY.breakouts;
 
 export function Breakouts({ m }) {
   const { room, me } = m;
-  const isMod = me.role !== "guest";
+  const mod = isMod(me);
   const { rooms, open, closesAt } = room.breakouts;
   const [count, setCount] = useState(Math.max(2, Math.min(20, Math.ceil(room.participants.length / 3))));
   const [message, setMessage] = useState("");
   const roomName = (id) => rooms.find((r) => r.id === id)?.name ?? B.main;
   const options = [{ value: "", label: B.unassigned }, ...rooms.map((r) => ({ value: r.id, label: r.name }))];
 
-  if (!isMod) {
+  if (!mod) {
     return (
       <div className="flex flex-col gap-3">
         <p className="text-sm text-fg-muted">{open ? B.pick : B.notOpen}</p>

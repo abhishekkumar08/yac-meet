@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useCountdown } from "@/lib/hooks.js";
 import { Link, useNavigate } from "react-router-dom";
 import { Button } from "@kasumi/ui";
 import { Logo } from "@/brand/Logo.jsx";
@@ -10,12 +11,8 @@ const BACK_HOME_S = 60;
 export function Gone({ reason = "not_found", onRejoin }) {
   const navigate = useNavigate();
   const text = G[reason] ?? G.invalid;
-  const [left, setLeft] = useState(BACK_HOME_S);
-
-  useEffect(() => {
-    const t = setInterval(() => setLeft((s) => s - 1), 1000);
-    return () => clearInterval(t);
-  }, []);
+  const [until] = useState(() => Date.now() + BACK_HOME_S * 1000);
+  const left = useCountdown(until);
 
   useEffect(() => {
     if (left <= 0) navigate("/");

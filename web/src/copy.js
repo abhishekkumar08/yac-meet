@@ -1,6 +1,7 @@
 export const BRAND = "yac meet";
 
 export const COPY = {
+  roles: { host: "Host", cohost: "Co-host", guest: null },
   home: {
     title: "Meet face to face, from anywhere on your network",
     lede: "Start a call, share the link, talk face to face. Runs on your own machine and network.",
@@ -44,7 +45,6 @@ export const COPY = {
     remember: "Remember my name on this device",
     join: "Join now",
     ask: "Ask to join",
-    present: "Present",
     back: "Back",
     inCall: (n) => (n ? `${n} ${n === 1 ? "person is" : "people are"} in this call` : "No one else is here yet"),
     checking: "Checking the meeting…",
@@ -78,10 +78,8 @@ export const COPY = {
     invalid: { title: "Couldn't join", body: "Something about the request wasn't right. Try again." },
     rejoin: "Rejoin",
     home: "Back to home",
-    feedback: "How was the call?",
   },
   controls: {
-    mic: "Microphone",
     micOn: "Turn off microphone (⌘D)",
     micOff: "Turn on microphone (⌘D)",
     camOn: "Turn off camera (⌘E)",
@@ -105,23 +103,19 @@ export const COPY = {
     info: "Meeting details",
     host: "Host controls",
     settings: "Settings",
-    layout: "Change layout",
     fullscreen: "Full screen",
     exitFullscreen: "Exit full screen",
     pip: "Picture-in-picture",
     record: "Start recording",
     stopRecord: "Stop recording",
-    effects: "Backgrounds and effects",
     shortcuts: "Keyboard shortcuts",
     hideSelf: "Hide self view",
     showSelf: "Show self view",
   },
   layout: {
     title: "Layout",
-    auto: "Auto",
     gallery: "Gallery",
     speaker: "Speaker",
-    sidebar: "Sidebar",
   },
   stage: {
     you: "You",
@@ -136,8 +130,6 @@ export const COPY = {
     aloneHint: "Share the link to invite people.",
     reconnecting: "Connection lost. Trying to reconnect…",
     recording: "Recording",
-    host: "Host",
-    cohost: "Co-host",
     breakoutClosing: (s) => `Breakout rooms close in ${s}s`,
     inBreakout: (name) => `You're in ${name}`,
     returnMain: "Return to main room",
@@ -202,7 +194,6 @@ export const COPY = {
   },
   polls: {
     title: "Polls",
-    create: "Ask a question",
     question: "Question",
     option: (i) => `Option ${i}`,
     addOption: "Add an option",
@@ -240,7 +231,6 @@ export const COPY = {
     assign: "Move to",
     join: "Join",
     main: "Main room",
-    yourRoom: "Your room",
     pick: "Choose a room to join",
     notOpen: "Breakout rooms aren't open.",
   },
@@ -258,7 +248,6 @@ export const COPY = {
     audio: "Audio",
     video: "Video",
     effects: "Effects",
-    general: "General",
     noise: "Noise cancellation",
     noiseHint: "Filters out background sound.",
     none: "No effect",
@@ -267,7 +256,6 @@ export const COPY = {
     images: "Backgrounds",
     effectsLoading: "Loading effects…",
     effectsFailed: "Backgrounds aren't available in this browser.",
-    theme: "Dark home screen",
     hideSelf: "Hide your own tile",
   },
   shortcuts: {
@@ -285,7 +273,6 @@ export const COPY = {
   toast: {
     knock: (name) => `${name} wants to join`,
     admit: "Admit",
-    view: "View",
     muted: (by) => `${by} muted you`,
     askUnmute: (by) => `${by} is asking you to unmute`,
     unmute: "Unmute",
@@ -304,7 +291,7 @@ export const COPY = {
       not_found: "That person isn't here anymore.",
     },
     shareFailed: "Couldn't share your screen.",
+    copyFailed: "Couldn't copy. Select the text and copy it yourself.",
     noUnmute: "The host has turned off unmuting.",
-    linkCopied: "Link copied",
   },
 };

@@ -15,13 +15,18 @@ export function createHub({ store }) {
   const sockets = new Map();
   const sessions = new Map();
   const emptySince = new Map();
+  const ended = new Set();
 
   const send = (ws, msg) => ws?.readyState === 1 && ws.send(JSON.stringify(msg));
+  const inside = (room) => [...room.participants.values()].filter((p) => p.state === "in");
+
+  function bind(ws, code, pid) {
+    ws.seat = { code, pid };
+    sockets.set(pid, ws);
+  }
 
   function broadcast(room) {
-    for (const p of room.participants.values()) {
-      if (p.state === "in") send(sockets.get(p.id), { t: "state", room: view(room, p.id) });
-    }
+    for (const p of inside(room)) send(sockets.get(p.id), { t: "state", room: view(room, p.id) });
   }
 
   function drop(pid, reason) {
@@ -37,13 +42,15 @@ export function createHub({ store }) {
   function apply(room, effects) {
     for (const e of effects) {
       if (e.type === "event") {
-        const to = e.to === "all" ? [...room.participants.values()].filter((p) => p.state === "in").map((p) => p.id) : e.to;
+        const to = e.to === "all" ? inside(room).map((p) => p.id) : e.to;
         for (const id of to) send(sockets.get(id), { t: "event", ...e.event });
       } else if (e.type === "kick") {
+        if (e.reason === "removed") for (const clientId of room.banned) store.ban(room.code, clientId);
         drop(e.id, e.reason);
       } else if (e.type === "end") {
         for (const id of [...room.participants.keys()]) drop(id, "ended");
         rooms.delete(room.code);
+        ended.add(room.code);
       }
     }
   }
@@ -57,8 +64,7 @@ export function createHub({ store }) {
       if (p) {
         sockets.get(p.id)?.terminate();
         reconnect(room, p.id);
-        ws.seat = { code: room.code, pid: p.id };
-        sockets.set(p.id, ws);
+        bind(ws, room.code, p.id);
         send(ws, { t: p.state === "in" ? "joined" : "waiting", you: p.id, session: msg.session, resumed: true });
         broadcast(room);
         return;
@@ -66,14 +72,16 @@ export function createHub({ store }) {
     }
     const meeting = store.get(msg.code);
     if (!meeting) return send(ws, { t: "error", code: "not_found" });
-    const room = rooms.get(meeting.code) ?? createRoom({ code: meeting.code, title: meeting.title, hostKeyHash: meeting.hostKeyHash });
+    const isHostKey = store.checkHostKey(meeting.code, msg.hostKey);
+    if (ended.has(meeting.code) && !isHostKey) return send(ws, { t: "error", code: "ended" });
+    ended.delete(meeting.code);
+    const room = rooms.get(meeting.code) ?? createRoom({ code: meeting.code, title: meeting.title, hostKeyHash: meeting.hostKeyHash, banned: meeting.banned });
     rooms.set(room.code, room);
-    const res = join(room, { clientId: msg.clientId, name: msg.name, isHostKey: store.checkHostKey(meeting.code, msg.hostKey), audio: msg.audio, video: msg.video }, Date.now());
+    const res = join(room, { clientId: msg.clientId, name: msg.name, isHostKey, audio: msg.audio, video: msg.video }, Date.now());
     if (res.error) return send(ws, { t: "error", code: res.error });
     const session = randomUUID();
     sessions.set(session, { code: room.code, pid: res.participant.id });
-    ws.seat = { code: room.code, pid: res.participant.id };
-    sockets.set(res.participant.id, ws);
+    bind(ws, room.code, res.participant.id);
     emptySince.delete(room.code);
     send(ws, { t: res.status === "in" ? "joined" : "waiting", you: res.participant.id, session });
     apply(room, res.effects);
@@ -85,7 +93,7 @@ export function createHub({ store }) {
     const res = act(room, ws.seat.pid, msg.action, Date.now());
     if (res.error) return send(ws, { t: "error", code: res.error, action: msg.action?.type });
     apply(room, res.effects);
-    if (rooms.has(room.code)) broadcast(room);
+    if (res.changed && rooms.has(room.code)) broadcast(room);
   }
 
   function onSignal(ws, msg) {
@@ -135,13 +143,12 @@ export function createHub({ store }) {
 
   function tick(now = Date.now()) {
     for (const room of [...rooms.values()]) {
-      const before = JSON.stringify([...room.participants.keys(), room.breakouts.open]);
-      expire(room, now);
+      const { changed } = expire(room, now);
       for (const [token, s] of sessions) if (s.code === room.code && !room.participants.has(s.pid)) sessions.delete(token);
       if (room.participants.size === 0) {
         if (!emptySince.has(room.code)) emptySince.set(room.code, now);
         else if (now - emptySince.get(room.code) >= GRACE_MS) rooms.delete(room.code);
-      } else if (before !== JSON.stringify([...room.participants.keys(), room.breakouts.open])) {
+      } else if (changed) {
         broadcast(room);
       }
     }
@@ -165,7 +172,7 @@ export function createHub({ store }) {
     tick,
     liveInfo(code) {
       const room = rooms.get(code);
-      const count = room ? [...room.participants.values()].filter((p) => p.state === "in").length : 0;
+      const count = room ? inside(room).length : 0;
       return { count, waitingRoom: !!room?.settings.waitingRoom };
     },
     close() {

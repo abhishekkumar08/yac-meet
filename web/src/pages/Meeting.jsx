@@ -12,7 +12,9 @@ import { People } from "@/components/panels/People.jsx";
 import { Polls } from "@/components/panels/Polls.jsx";
 import { QA } from "@/components/panels/QA.jsx";
 import { COPY } from "@/copy.js";
+import { useCountdown } from "@/lib/hooks.js";
 import { prefs, savePrefs } from "@/lib/local.js";
+import { isMod } from "@shared/room.js";
 
 const C = COPY.controls;
 const S = COPY.stage;
@@ -26,10 +28,6 @@ const PANELS = {
   breakouts: { title: COPY.breakouts.title, Body: Breakouts },
   host: { title: COPY.hostPanel.title, Body: HostControls },
 };
-
-function RemoteAudio({ remotes, speakerId }) {
-  return Object.entries(remotes).map(([id, r]) => <AudioSink key={id} stream={r.cam} speakerId={speakerId} />);
-}
 
 function AudioSink({ stream, speakerId }) {
   const ref = useRef(null);
@@ -57,14 +55,9 @@ function Reactions({ reactions, room }) {
   );
 }
 
-function useCountdown(at) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    if (!at) return undefined;
-    const t = setInterval(() => setNow(Date.now()), 500);
-    return () => clearInterval(t);
-  }, [at]);
-  return at ? Math.max(0, Math.ceil((at - now) / 1000)) : null;
+function BreakoutCountdown({ at }) {
+  const left = useCountdown(at);
+  return <span className="rounded-full bg-warning-emphasis px-3 py-1 font-medium text-fg-on-accent">{S.breakoutClosing(left)}</span>;
 }
 
 function isTyping(e) {
@@ -83,7 +76,6 @@ export function Meeting({ m, media }) {
   const [dialog, setDialog] = useState(null);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [seenChat, setSeenChat] = useState(room.chat.length);
-  const closing = useCountdown(room.breakouts.closesAt);
   const pushToTalk = useRef(false);
 
   const setLayout = (v) => (setLayoutState(v), savePrefs({ layout: v }));
@@ -155,7 +147,7 @@ export function Meeting({ m, media }) {
           {S.reconnecting}
         </Alert>
       )}
-      {(room.recording || closing !== null || myRoom) && (
+      {(room.recording || room.breakouts.closesAt || myRoom) && (
         <div className="flex flex-wrap items-center justify-center gap-3 px-4 pt-3 text-sm">
           {room.recording && (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-error-emphasis px-3 py-1 font-medium text-fg-on-accent" data-testid="recording-banner">
@@ -165,14 +157,14 @@ export function Meeting({ m, media }) {
           {myRoom && (
             <span className="inline-flex items-center gap-2 rounded-full bg-surface-muted px-3 py-1 text-fg">
               {S.inBreakout(myRoom.name)}
-              {(me.role !== "guest" || room.settings.selfSelectBreakout) && (
+              {(isMod(me) || room.settings.selfSelectBreakout) && (
                 <Button size="xs" variant="ghost" onClick={() => m.act({ type: "breakout.join", roomId: null })}>
                   {S.returnMain}
                 </Button>
               )}
             </span>
           )}
-          {closing !== null && <span className="rounded-full bg-warning-emphasis px-3 py-1 font-medium text-fg-on-accent">{S.breakoutClosing(closing)}</span>}
+          {room.breakouts.closesAt && <BreakoutCountdown at={room.breakouts.closesAt} />}
         </div>
       )}
 
@@ -206,17 +198,17 @@ export function Meeting({ m, media }) {
         panel={panel}
         setPanel={setPanel}
         onLeave={() => (me.role === "host" ? setConfirmLeave(true) : m.leave())}
-        onSettings={() => setDialog("settings")}
-        onShortcuts={() => setDialog("shortcuts")}
-        onLayout={() => setDialog("layout")}
+        openDialog={setDialog}
+        onRecord={() => m.toggleRecording(stageRef.current)}
         hideSelf={hideSelf}
         setHideSelf={setHideSelf}
         onPip={pip}
-        stageRef={stageRef}
         unread={panel === "chat" ? 0 : Math.max(0, room.chat.length - seenChat)}
       />
 
-      <RemoteAudio remotes={m.remotes} speakerId={media.speakerId} />
+      {Object.entries(m.remotes).map(([id, r]) => (
+        <AudioSink key={id} stream={r.cam} speakerId={media.speakerId} />
+      ))}
       <SettingsDialog open={dialog === "settings"} onClose={() => setDialog(null)} media={media} hideSelf={hideSelf} setHideSelf={setHideSelf} />
       <LayoutDialog open={dialog === "layout"} onClose={() => setDialog(null)} layout={layout} setLayout={setLayout} />
       <ShortcutsDialog open={dialog === "shortcuts"} onClose={() => setDialog(null)} />

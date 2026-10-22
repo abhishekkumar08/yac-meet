@@ -3,7 +3,7 @@
  * mixes every audio track, then MediaRecorder writes a .webm that the
  * host's browser saves to disk. Nothing is uploaded.
  */
-import { gridFor } from "@/lib/helpers.js";
+import { downloadBlob, gridFor } from "@/lib/helpers.js";
 import { audioContext } from "@/lib/audio.js";
 
 const W = 1280;
@@ -17,9 +17,12 @@ export function startRecording({ root, audioStreams, fileName }) {
   const ac = audioContext();
   const mix = ac.createMediaStreamDestination();
   const sources = [];
+  const mixed = new Set();
 
   const addAudio = (stream) => {
-    if (!stream?.getAudioTracks().length) return;
+    const track = stream?.getAudioTracks()[0];
+    if (!track || mixed.has(track.id)) return;
+    mixed.add(track.id);
     const s = ac.createMediaStreamSource(stream);
     s.connect(mix);
     sources.push(s);
@@ -61,12 +64,7 @@ export function startRecording({ root, audioStreams, fileName }) {
         recorder.onstop = () => {
           running = false;
           sources.forEach((s) => s.disconnect());
-          const url = URL.createObjectURL(new Blob(chunks, { type: "video/webm" }));
-          const a = document.createElement("a");
-          a.href = url;
-          a.download = fileName;
-          a.click();
-          setTimeout(() => URL.revokeObjectURL(url), 10_000);
+          downloadBlob(new Blob(chunks, { type: "video/webm" }), fileName);
           resolve();
         };
         recorder.stop();

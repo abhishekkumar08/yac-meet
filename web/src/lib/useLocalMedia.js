@@ -5,9 +5,9 @@ import { prefs, savePrefs } from "@/lib/local.js";
 /*
  * The camera track is stopped while the camera is off (light goes out).
  * The mic track stays open and is disabled while muted, so unmuting and
- * push-to-talk are instant.
+ * push-to-talk are instant. `active: false` releases both devices.
  */
-export function useLocalMedia() {
+export function useLocalMedia({ active = true } = {}) {
   const initial = useRef(prefs()).current;
   const [camOn, setCamOnState] = useState(initial.camOn ?? true);
   const [micOn, setMicOnState] = useState(initial.micOn ?? true);
@@ -24,6 +24,7 @@ export function useLocalMedia() {
   const [effectState, setEffectState] = useState("idle");
 
   const secure = window.isSecureContext && !!navigator.mediaDevices;
+  const live = secure && active;
 
   const refreshDevices = useCallback(() => {
     if (secure) listDevices().then(setDevices).catch(() => {});
@@ -36,7 +37,7 @@ export function useLocalMedia() {
   }, [secure, refreshDevices]);
 
   useEffect(() => {
-    if (!secure || !camOn) {
+    if (!live || !camOn) {
       setRawCam(null);
       return undefined;
     }
@@ -59,7 +60,7 @@ export function useLocalMedia() {
       cancelled = true;
       track?.stop();
     };
-  }, [secure, camOn, camId, refreshDevices]);
+  }, [live, camOn, camId, refreshDevices]);
 
   useEffect(() => {
     if (!rawCam || effect.type === "none") {
@@ -89,7 +90,7 @@ export function useLocalMedia() {
   }, [rawCam, effect]);
 
   useEffect(() => {
-    if (!secure) return undefined;
+    if (!live) return undefined;
     let track = null;
     let cancelled = false;
     getMicTrack(micId || undefined, { noiseSuppression })
@@ -110,7 +111,7 @@ export function useLocalMedia() {
       track?.stop();
       setAudioTrack(null);
     };
-  }, [secure, micId, noiseSuppression, refreshDevices]);
+  }, [live, micId, noiseSuppression, refreshDevices]);
 
   useEffect(() => {
     if (audioTrack) audioTrack.enabled = micOn;

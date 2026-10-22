@@ -27,6 +27,12 @@ export function openStore(dataDir) {
       return { meeting, hostKey };
     },
     get: (code) => meetings.get(code) ?? null,
+    ban(code, clientId) {
+      const m = meetings.get(code);
+      if (!m || m.banned?.includes(clientId)) return;
+      m.banned = [...(m.banned ?? []), clientId];
+      save();
+    },
     checkHostKey(code, key) {
       const m = meetings.get(code);
       if (!m || typeof key !== "string" || !key) return false;

@@ -22,8 +22,8 @@ export async function boot() {
   };
 }
 
-export function client(url, { origin } = {}) {
-  const ws = new WebSocket(url, origin ? { origin } : {});
+export function client(url, { origin, headers } = {}) {
+  const ws = new WebSocket(url, { ...(origin ? { origin } : {}), ...(headers ? { headers } : {}) });
   const inbox = [];
   const waiters = [];
   ws.on("message", (raw) => {

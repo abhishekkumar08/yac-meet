@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Send } from "lucide-react";
 import { Alert, IconButton, Input, SelectMenu } from "@kasumi/ui";
 import { COPY } from "@/copy.js";
+import { formatTime } from "@/lib/helpers.js";
+import { isMod } from "@shared/room.js";
 
 const C = COPY.chat;
 
@@ -10,11 +12,11 @@ export function Chat({ m }) {
   const [text, setText] = useState("");
   const [to, setTo] = useState("");
   const end = useRef(null);
-  const isMod = me.role !== "guest";
+  const mod = isMod(me);
   const mode = room.settings.chat;
-  const others = room.participants.filter((p) => p.id !== me.id && (isMod || mode !== "hosts" || p.role !== "guest"));
-  const blocked = !isMod && mode === "off";
-  const mustPickHost = !isMod && mode === "hosts";
+  const others = room.participants.filter((p) => p.id !== me.id && (mod || mode !== "hosts" || isMod(p)));
+  const blocked = !mod && mode === "off";
+  const mustPickHost = !mod && mode === "hosts";
   const recipient = mustPickHost && !others.some((p) => p.id === to) ? others[0]?.id ?? "" : to;
 
   useEffect(() => {
@@ -39,7 +41,7 @@ export function Chat({ m }) {
           <li key={msg.id} className="flex flex-col gap-0.5">
             <span className="flex items-baseline gap-2 text-xs">
               <span className="font-semibold text-fg">{msg.from === me.id ? COPY.stage.you : msg.fromName}</span>
-              <time className="text-fg-subtle">{new Date(msg.ts).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}</time>
+              <time className="text-fg-subtle">{formatTime(msg.ts)}</time>
             </span>
             {msg.to && <span className="text-xs text-warning-fg">{msg.from === me.id ? C.privateTo(msg.toName) : C.privateFrom(msg.fromName)}</span>}
             <p className="whitespace-pre-wrap break-words text-sm text-fg">{msg.text}</p>

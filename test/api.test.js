@@ -48,6 +48,15 @@ describe("meetings API", () => {
     assert.equal(bad.status, 400);
   });
 
+  test("requests for a hostname that isn't this machine are refused", async () => {
+    const { request } = await import("node:http");
+    const status = await new Promise((resolve) => {
+      const req = request({ host: "127.0.0.1", port: new URL(s.base).port, path: "/api/health", headers: { host: "evil.example" } }, (res) => resolve(res.statusCode));
+      req.end();
+    });
+    assert.equal(status, 403);
+  });
+
   test("health answers", async () => {
     assert.deepEqual(await (await s.api("/api/health")).json(), { ok: true });
   });

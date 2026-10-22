@@ -11,16 +11,21 @@ import { Meeting } from "@/pages/Meeting.jsx";
 import { Waiting } from "@/pages/Waiting.jsx";
 
 export function Room({ code }) {
-  const media = useLocalMedia();
-  const [meeting, setMeeting] = useState(null);
-  const [missing, setMissing] = useState(!code);
-  const [name, setName] = useState(savedName());
   const [attempt, setAttempt] = useState(0);
+  const [gone, setGone] = useState(false);
+  const [missing, setMissing] = useState(!code);
+  const media = useLocalMedia({ active: !gone && !missing });
+  const [meeting, setMeeting] = useState(null);
+  const [name, setName] = useState(savedName());
   const hostKey = code ? hostKeyFor(code) : null;
   const m = useMeeting({ code, name, hostKey, media, enabled: attempt > 0 });
 
   useEffect(() => {
-    if (!code) return undefined;
+    setGone(attempt > 0 && m.phase === "gone");
+  }, [attempt, m.phase]);
+
+  useEffect(() => {
+    if (!code || attempt > 0) return undefined;
     let live = true;
     const load = () =>
       getMeeting(code)
@@ -32,7 +37,7 @@ export function Room({ code }) {
       live = false;
       clearInterval(timer);
     };
-  }, [code]);
+  }, [code, attempt]);
 
   useEffect(() => {
     if (meeting) document.title = `${meeting.title} · yac meet`;

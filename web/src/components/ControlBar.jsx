@@ -25,26 +25,22 @@ import {
 import { Badge, Button, IconButton, Menu, Popover } from "@kasumi/ui";
 import { CamToggle, MicToggle } from "@/components/MediaToggles.jsx";
 import { COPY } from "@/copy.js";
-import { formatElapsed } from "@/lib/helpers.js";
-import { REACTIONS } from "@shared/room.js";
+import { formatElapsed, formatTime } from "@/lib/helpers.js";
+import { useNow } from "@/lib/hooks.js";
+import { isMod, REACTIONS } from "@shared/room.js";
 
 const C = COPY.controls;
 
 function Clock({ room }) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
-  const time = new Date(now).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const now = useNow();
   return (
     <span className="hidden truncate text-sm text-fg-muted md:inline">
-      {time} · {room.title} · <span title={COPY.info.started}>{formatElapsed(now - room.startedAt)}</span>
+      {formatTime(now)} · {room.title} · <span title={COPY.info.started}>{formatElapsed(now - room.startedAt)}</span>
     </span>
   );
 }
 
-function PanelButton({ id, icon, label, panel, setPanel, count }) {
+function PanelButton({ id, icon, label, count, panel, setPanel }) {
   return (
     <span className="relative">
       <IconButton icon={icon} label={label} variant="ghost" pressed={panel === id} onClick={() => setPanel(panel === id ? null : id)} data-testid={`panel-${id}`} />
@@ -57,13 +53,14 @@ function PanelButton({ id, icon, label, panel, setPanel, count }) {
   );
 }
 
-export function ControlBar({ m, media, panel, setPanel, onLeave, onSettings, onShortcuts, onLayout, hideSelf, setHideSelf, onPip, stageRef, unread }) {
+export function ControlBar({ m, media, panel, setPanel, onLeave, openDialog, onRecord, hideSelf, setHideSelf, onPip, unread }) {
   const { room, me } = m;
-  const isMod = me.role !== "guest";
+  const mod = isMod(me);
   const isHost = me.role === "host";
+  const panelButton = (id, icon, label, count = 0) => <PanelButton id={id} icon={icon} label={label} count={count} panel={panel} setPanel={setPanel} />;
   const [fullscreen, setFullscreen] = useState(!!document.fullscreenElement);
   const handUp = !!me.hand;
-  const canShare = room.settings.screenShare === "all" || isMod;
+  const canShare = room.settings.screenShare === "all" || mod;
 
   useEffect(() => {
     const on = () => setFullscreen(!!document.fullscreenElement);
@@ -72,13 +69,13 @@ export function ControlBar({ m, media, panel, setPanel, onLeave, onSettings, onS
   }, []);
 
   const more = [
-    { label: COPY.layout.title, icon: LayoutGrid, onSelect: onLayout },
+    { label: COPY.layout.title, icon: LayoutGrid, onSelect: () => openDialog("layout") },
     { label: fullscreen ? C.exitFullscreen : C.fullscreen, icon: fullscreen ? Minimize : Maximize, onSelect: () => (fullscreen ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {}) },
     ...(document.pictureInPictureEnabled ? [{ label: C.pip, icon: PictureInPicture2, onSelect: onPip }] : []),
     { label: hideSelf ? C.showSelf : C.hideSelf, icon: hideSelf ? Eye : EyeOff, onSelect: () => setHideSelf(!hideSelf) },
-    ...(isHost ? [{ label: m.recording ? C.stopRecord : C.record, icon: CircleDot, onSelect: () => m.toggleRecording(stageRef.current) }] : []),
-    { label: C.settings, icon: Settings, onSelect: onSettings },
-    { label: C.shortcuts, icon: Keyboard, onSelect: onShortcuts },
+    ...(isHost || m.recording ? [{ label: m.recording ? C.stopRecord : C.record, icon: CircleDot, onSelect: onRecord }] : []),
+    { label: C.settings, icon: Settings, onSelect: () => openDialog("settings") },
+    { label: C.shortcuts, icon: Keyboard, onSelect: () => openDialog("shortcuts") },
   ];
 
   return (
@@ -110,13 +107,13 @@ export function ControlBar({ m, media, panel, setPanel, onLeave, onSettings, onS
         </Button>
       </div>
       <div className="flex items-center justify-end gap-1">
-        <PanelButton id="info" icon={Info} label={C.info} panel={panel} setPanel={setPanel} />
-        <PanelButton id="people" icon={Users} label={C.people} panel={panel} setPanel={setPanel} count={isMod ? room.waiting.length : 0} />
-        <PanelButton id="chat" icon={MessageSquare} label={C.chat} panel={panel} setPanel={setPanel} count={unread} />
-        <PanelButton id="polls" icon={BarChart3} label={C.polls} panel={panel} setPanel={setPanel} count={room.polls.filter((p) => p.open && p.myVote === null).length} />
-        <PanelButton id="qa" icon={MessagesSquare} label={C.qa} panel={panel} setPanel={setPanel} />
-        {(isMod || (room.breakouts.open && room.settings.selfSelectBreakout)) && <PanelButton id="breakouts" icon={Split} label={C.breakouts} panel={panel} setPanel={setPanel} />}
-        {isMod && <PanelButton id="host" icon={Shield} label={C.host} panel={panel} setPanel={setPanel} />}
+        {panelButton("info", Info, C.info)}
+        {panelButton("people", Users, C.people, mod ? room.waiting.length : 0)}
+        {panelButton("chat", MessageSquare, C.chat, unread)}
+        {panelButton("polls", BarChart3, C.polls, room.polls.filter((p) => p.open && p.myVote === null).length)}
+        {panelButton("qa", MessagesSquare, C.qa)}
+        {(mod || (room.breakouts.open && room.settings.selfSelectBreakout)) && panelButton("breakouts", Split, C.breakouts)}
+        {mod && panelButton("host", Shield, C.host)}
       </div>
     </footer>
   );

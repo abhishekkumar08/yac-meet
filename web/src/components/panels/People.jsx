@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Crown, Hand, Mic, MicOff, MoreVertical, Pencil, Pin, Search, Shield, ShieldOff, Star, UserMinus, VideoOff, Volume2 } from "lucide-react";
 import { Avatar, Badge, Button, IconButton, Input, List, ListRow, Menu, useNotifications } from "@kasumi/ui";
 import { COPY } from "@/copy.js";
+import { isMod } from "@shared/room.js";
 
 const P = COPY.people;
 const S = COPY.stage;
@@ -10,7 +11,7 @@ export function People({ m, setPinned }) {
   const { room, me } = m;
   const { confirmAction, promptAction } = useNotifications();
   const [q, setQ] = useState("");
-  const isMod = me.role !== "guest";
+  const mod = isMod(me);
   const isHost = me.role === "host";
   const match = (p) => p.name.toLowerCase().includes(q.trim().toLowerCase());
   const hands = room.participants.filter((p) => p.hand).sort((a, b) => a.hand - b.hand);
@@ -18,10 +19,10 @@ export function People({ m, setPinned }) {
   const actionsFor = (p) => {
     const self = p.id === me.id;
     const items = [{ label: P.pin, icon: Pin, onSelect: () => setPinned(p.id) }];
-    if (self && room.settings.allowRename && !isMod) {
+    if (self && room.settings.allowRename && !mod) {
       items.push({ label: P.rename, icon: Pencil, onSelect: () => rename(p) });
     }
-    if (!isMod) return items;
+    if (!mod) return items;
     items.push({ label: P.spotlight, icon: Star, onSelect: () => m.act({ type: "spotlight", id: p.id }) });
     items.push({ label: P.rename, icon: Pencil, onSelect: () => rename(p) });
     if (!self) {
@@ -64,7 +65,7 @@ export function People({ m, setPinned }) {
           {p.name} {p.id === me.id && <span className="text-fg-subtle">{P.you}</span>}
         </span>
       }
-      description={!p.connected ? P.disconnected : p.role === "host" ? S.host : p.role === "cohost" ? S.cohost : null}
+      description={!p.connected ? P.disconnected : COPY.roles[p.role]}
       trailing={
         <span className="flex items-center gap-1">
           {p.hand && <Hand className="h-4 w-4 text-warning-fg" aria-label={COPY.controls.hand} />}
@@ -77,14 +78,14 @@ export function People({ m, setPinned }) {
 
   return (
     <div className="flex flex-col gap-4">
-      {isMod && (
+      {mod && (
         <Button variant="outline" size="sm" onClick={() => m.act({ type: "muteAll" })}>
           <MicOff className="h-4 w-4" aria-hidden="true" /> {P.muteAll}
         </Button>
       )}
       <Input aria-label={P.search} placeholder={P.search} leading={<Search className="h-4 w-4" aria-hidden="true" />} value={q} onChange={(e) => setQ(e.target.value)} fieldSize="sm" />
 
-      {isMod && room.waiting.length > 0 && (
+      {mod && room.waiting.length > 0 && (
         <section>
           <div className="mb-1 flex items-center justify-between">
             <h3 className="text-xs font-semibold uppercase tracking-wide text-fg-subtle">

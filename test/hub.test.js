@@ -147,6 +147,35 @@ describe("removal and ending", () => {
     again.close();
   });
 
+  test("after end, guests are refused until the host key starts it again", async () => {
+    const { m, host, guest } = await hostAndGuest();
+    await guest.next(isT("joined"));
+    host.send({ t: "act", action: { type: "end" } });
+    await guest.next(isT("kicked"));
+    const again = await joinAs(m, "Ana2");
+    assert.equal((await again.next(isT("error"))).code, "ended");
+    const back = await joinAs(m, "Hana2", { msg: { hostKey: m.hostKey } });
+    await back.next(isT("joined"));
+    const late = await joinAs(m, "Ana3");
+    await late.next(isT("joined"));
+    back.close();
+    late.close();
+  });
+
+  test("removal survives the empty room being cleared from memory", async () => {
+    const { m, host, guest } = await hostAndGuest();
+    const gj = await guest.next(isT("joined"));
+    host.send({ t: "act", action: { type: "remove", id: gj.you } });
+    await guest.closed;
+    host.send({ t: "leave" });
+    await host.closed;
+    s.server.hub.tick(Date.now() + 1);
+    s.server.hub.tick(Date.now() + GRACE_MS + 10);
+    const again = await joinAs(m, "Ana");
+    assert.equal((await again.next(isT("error"))).code, "removed");
+    again.close();
+  });
+
   test("end kicks everyone with reason ended", async () => {
     const { host, guest } = await hostAndGuest();
     await guest.next(isT("joined"));
@@ -183,9 +212,20 @@ describe("hardening", () => {
     await assert.rejects(c.opened, /403/);
   });
 
-  test("sockets from the app's own origin are accepted", async () => {
-    const c = s.client({ origin: "http://127.0.0.1:3140" });
+  test("sockets from the page's own origin are accepted", async () => {
+    const c = s.client({ origin: s.base });
     await c.opened;
     c.close();
+  });
+
+  test("another local site on a different port is refused", async () => {
+    const c = s.client({ origin: "http://127.0.0.1:9999" });
+    await assert.rejects(c.opened, /403/);
+  });
+
+  test("a rebound hostname is refused even when origin and host agree", async () => {
+    const port = new URL(s.base).port;
+    const c = s.client({ origin: `http://evil.example:${port}`, headers: { host: `evil.example:${port}` } });
+    await assert.rejects(c.opened, /403/);
   });
 });

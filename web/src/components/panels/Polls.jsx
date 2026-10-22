@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Plus, X } from "lucide-react";
 import { Badge, Button, Card, IconButton, Input, Progress, RadioGroup } from "@kasumi/ui";
 import { COPY } from "@/copy.js";
+import { isMod } from "@shared/room.js";
 
 const P = COPY.polls;
 
@@ -44,10 +45,10 @@ function NewPoll({ onLaunch }) {
 
 export function Polls({ m }) {
   const { room, me } = m;
-  const isMod = me.role !== "guest";
+  const mod = isMod(me);
   return (
     <div className="flex flex-col gap-4">
-      {isMod && <NewPoll onLaunch={(p) => m.act({ type: "poll.create", ...p })} />}
+      {mod && <NewPoll onLaunch={(p) => m.act({ type: "poll.create", ...p })} />}
       {room.polls.length === 0 && <p className="text-sm text-fg-subtle">{P.empty}</p>}
       {[...room.polls].reverse().map((poll) => (
         <Card key={poll.id} padding="sm">
@@ -65,7 +66,7 @@ export function Polls({ m }) {
                 options={poll.options.map((o, i) => ({ value: String(i), label: o.text }))}
               />
             )}
-            {(poll.myVote !== null || !poll.open || isMod) && (
+            {(poll.myVote !== null || !poll.open || mod) && (
               <div className="flex flex-col gap-2">
                 {poll.options.map((o, i) => (
                   <div key={i} className="flex flex-col gap-1 text-sm">
@@ -78,7 +79,7 @@ export function Polls({ m }) {
                 ))}
               </div>
             )}
-            {isMod && poll.open && (
+            {mod && poll.open && (
               <Button size="sm" variant="outline" onClick={() => m.act({ type: "poll.close", pollId: poll.id })}>
                 {P.close}
               </Button>

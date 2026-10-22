@@ -53,7 +53,7 @@ export function VideoTile({ person, stream, isSelf, videoOn, speaking, pinned, m
           {!person.connected && <WifiOff className="h-3.5 w-3.5 shrink-0" aria-label={S.reconnecting} />}
           {pinned && <Pin className="h-3.5 w-3.5 shrink-0" aria-label={S.pin} />}
           <span className="truncate">{kind === "screen" ? S.presenting(person.name) : label}</span>
-          {person.role !== "guest" && kind === "cam" && <span className="text-fg-inverse/70">· {person.role === "host" ? S.host : S.cohost}</span>}
+          {COPY.roles[person.role] && kind === "cam" && <span className="text-fg-inverse/70">· {COPY.roles[person.role]}</span>}
         </span>
       </figcaption>
       {person.hand && kind === "cam" && (

@@ -21,6 +21,17 @@ test("two people meet: waiting room, live video, chat, mute, end", async ({ brow
   const grant = { permissions: ["camera", "microphone"] };
   const hostCtx = await browser.newContext(grant);
   const guestCtx = await browser.newContext(grant);
+  const trackDevices = () => {
+    window.__tracks = [];
+    const gum = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (c) => {
+      const stream = await gum(c);
+      window.__tracks.push(...stream.getTracks());
+      return stream;
+    };
+  };
+  await hostCtx.addInitScript(trackDevices);
+  await guestCtx.addInitScript(trackDevices);
   const host = await hostCtx.newPage();
   const guest = await guestCtx.newPage();
 
@@ -69,6 +80,10 @@ test("two people meet: waiting room, live video, chat, mute, end", async ({ brow
   await host.getByTestId("end-for-all").click();
   await expect(guest.getByTestId("gone-title")).toHaveText("The meeting has ended");
   await expect(host.getByTestId("gone-title")).toHaveText("The meeting has ended");
+
+  const liveDeviceTracks = (page) => page.evaluate(() => window.__tracks.filter((t) => t.readyState === "live").length);
+  await expect.poll(() => liveDeviceTracks(guest)).toBe(0);
+  await expect.poll(() => liveDeviceTracks(host)).toBe(0);
 
   await hostCtx.close();
   await guestCtx.close();

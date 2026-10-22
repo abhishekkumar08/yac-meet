@@ -1,11 +1,16 @@
 import { createServer } from "node:http";
+import { networkInterfaces } from "node:os";
 import { WebSocketServer } from "ws";
 import { parseCode } from "../shared/codes.js";
 import { createHub } from "./hub.js";
 import { openStore } from "./store.js";
 
 const BODY_MAX = 4096;
-const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
+/* This machine's own names: anything else in Host is a DNS-rebinding attempt. */
+function localHostnames() {
+  const ips = Object.values(networkInterfaces()).flat().filter(Boolean).map((i) => (i.family === "IPv6" ? `[${i.address}]` : i.address));
+  return new Set(["localhost", "127.0.0.1", "[::1]", ...ips]);
+}
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -39,13 +44,19 @@ function publicMeeting(m, hub) {
   return { code: m.code, title: m.title, startsAt: m.startsAt, live: count > 0, count, waitingRoom };
 }
 
+function hostAllowed(req, names) {
+  try {
+    return names.has(new URL(`http://${req.headers.host}`).hostname);
+  } catch {
+    return false;
+  }
+}
+
 function originAllowed(req) {
   const origin = req.headers.origin;
   if (!origin) return true;
   try {
-    const { hostname } = new URL(origin);
-    const host = (req.headers.host ?? "").replace(/:\d+$/, "");
-    return LOOPBACK.has(hostname) || hostname === host;
+    return new URL(origin).host === req.headers.host;
   } catch {
     return false;
   }
@@ -53,6 +64,7 @@ function originAllowed(req) {
 
 export async function startServer({ port, host = "127.0.0.1", dataDir }) {
   const store = openStore(dataDir);
+  const names = localHostnames();
   const hub = createHub({ store });
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
   wss.on("connection", (ws) => hub.handleConnection(ws));
@@ -93,16 +105,18 @@ export async function startServer({ port, host = "127.0.0.1", dataDir }) {
     json(res, 404, { error: "not_found" });
   }
 
-  const handler = (req, res) =>
+  const handler = (req, res) => {
+    if (!hostAllowed(req, names)) return json(res, 403, { error: "forbidden" });
     route(req, res).catch((err) => {
       if (res.headersSent) return;
       json(res, err.status ?? 500, { error: err.status ? err.message : "server_error" });
       if (!err.status) console.error(err);
     });
+  };
 
   const server = createServer(handler);
   server.on("upgrade", (req, socket, head) => {
-    if (new URL(req.url, "http://x").pathname !== "/ws" || !originAllowed(req)) {
+    if (new URL(req.url, "http://x").pathname !== "/ws" || !hostAllowed(req, names) || !originAllowed(req)) {
       socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
       return;
     }
