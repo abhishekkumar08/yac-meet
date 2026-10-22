@@ -10,10 +10,11 @@
  * (addTransceiver slots are never matched to a remote offer). Perfect
  * negotiation settles glare on later renegotiations (ICE restarts).
  * No STUN/TURN by default: host candidates work on localhost and the LAN.
+ * When the server runs its own relay, `ice` carries that turn: server.
  */
 import { bitrateFor } from "@/lib/helpers.js";
 
-export function createMesh({ myId, signal, onRemote }) {
+export function createMesh({ myId, signal, onRemote, ice = { iceServers: [] } }) {
   const peers = new Map();
   const camOut = new MediaStream();
   const screenOut = new MediaStream();
@@ -53,7 +54,7 @@ export function createMesh({ myId, signal, onRemote }) {
   }
 
   function makePeer(id) {
-    const pc = new RTCPeerConnection({ iceServers: [] });
+    const pc = new RTCPeerConnection(ice);
     const peer = {
       pc,
       polite: myId > id,

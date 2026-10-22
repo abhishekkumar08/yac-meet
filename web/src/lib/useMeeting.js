@@ -70,6 +70,9 @@ export function useMeeting({ code, name, hostKey, media, enabled }) {
     setGoneReason(null);
     setRoom(null);
     let meshId = null;
+    let ice = { iceServers: [] };
+    const relayOnly = new URLSearchParams(location.search).get("relay") === "1";
+    const iceFrom = (msg) => ({ iceServers: msg.ice?.iceServers ?? [], iceTransportPolicy: relayOnly ? "relay" : "all" });
     const say = (...a) => notifyRef.current(...a);
 
     const freshMesh = (id) => {
@@ -79,6 +82,7 @@ export function useMeeting({ code, name, hostKey, media, enabled }) {
       mesh.current = createMesh({
         myId: id,
         signal: (to, data) => socket.current?.signal(to, data),
+        ice,
         onRemote: (peerId, streams) =>
           setRemotes((r) => {
             const next = { ...r };
@@ -169,10 +173,12 @@ export function useMeeting({ code, name, hostKey, media, enabled }) {
       onMessage: (msg) => {
         switch (msg.t) {
           case "joined":
+            ice = iceFrom(msg);
             if (msg.resumed || meshId !== msg.you) freshMesh(msg.you);
             setPhase("in");
             break;
           case "waiting":
+            ice = iceFrom(msg);
             setPhase("waiting");
             break;
           case "state":

@@ -32,6 +32,8 @@ SFU is a later decision the user makes).
 
 ## Approach
 
+- **Relay (added 2026-10-22 on request):** opt-in TURN inside our own server (`MEET_TURN=1`, node-turn, UDP
+  3478), random per-boot credentials sent only in the join reply. For networks where direct paths fail.
 - **Media: full mesh WebRTC.** Every browser sends straight to every other browser in the same room or
   breakout. Chosen over an SFU (mediasoup) because the user's rooms are small and an SFU adds a native
   worker and LAN IP config. `iceServers: []` by default: host candidates work on localhost and LAN.

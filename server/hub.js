@@ -10,7 +10,7 @@
 import { randomUUID } from "node:crypto";
 import { act, createRoom, disconnect, expire, GRACE_MS, join, leave, reconnect, view } from "../shared/room.js";
 
-export function createHub({ store }) {
+export function createHub({ store, ice = { iceServers: [] } }) {
   const rooms = new Map();
   const sockets = new Map();
   const sessions = new Map();
@@ -65,7 +65,7 @@ export function createHub({ store }) {
         sockets.get(p.id)?.terminate();
         reconnect(room, p.id);
         bind(ws, room.code, p.id);
-        send(ws, { t: p.state === "in" ? "joined" : "waiting", you: p.id, session: msg.session, resumed: true });
+        send(ws, { t: p.state === "in" ? "joined" : "waiting", you: p.id, session: msg.session, resumed: true, ice });
         broadcast(room);
         return;
       }
@@ -83,7 +83,7 @@ export function createHub({ store }) {
     sessions.set(session, { code: room.code, pid: res.participant.id });
     bind(ws, room.code, res.participant.id);
     emptySince.delete(room.code);
-    send(ws, { t: res.status === "in" ? "joined" : "waiting", you: res.participant.id, session });
+    send(ws, { t: res.status === "in" ? "joined" : "waiting", you: res.participant.id, session, ice });
     apply(room, res.effects);
     broadcast(room);
   }

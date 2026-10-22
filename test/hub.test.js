@@ -70,6 +70,34 @@ describe("joining over the socket", () => {
   });
 });
 
+describe("ICE config", () => {
+  test("without a relay the join reply carries no ICE servers", async () => {
+    const { host, guest } = await hostAndGuest();
+    assert.deepEqual((await guest.next(isT("joined"))).ice, { iceServers: [] });
+    host.close();
+    guest.close();
+  });
+
+  test("with a relay the join reply carries its turn: server", async () => {
+    const { startServer } = await import("../server/app.js");
+    const { mkdtempSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { client } = await import("./server-helpers.js");
+    const srv = await startServer({ port: 0, dataDir: mkdtempSync(join(tmpdir(), "yac-meet-turn-")), turn: { port: 0 } });
+    const base = `http://127.0.0.1:${srv.port}`;
+    const m = await (await fetch(`${base}/api/meetings`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).json();
+    const c = client(`ws://127.0.0.1:${srv.port}/ws`);
+    await c.opened;
+    c.send({ t: "join", code: m.code, clientId: "x", name: "X" });
+    const { ice } = await c.next(isT("joined"));
+    assert.match(ice.iceServers[0].urls[0], /^turn:127\.0\.0\.1:\d+\?transport=udp$/);
+    assert.ok(ice.iceServers[0].credential);
+    c.close();
+    await srv.close();
+  });
+});
+
 describe("signalling relay", () => {
   test("signals reach an admitted peer in the same room, with the sender id", async () => {
     const { host, guest, hostId } = await hostAndGuest();

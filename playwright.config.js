@@ -28,7 +28,7 @@ export default defineConfig({
     {
       command: "node server/index.js",
       url: `http://127.0.0.1:${API_PORT}/api/health`,
-      env: { MEET_DATA_DIR, API_PORT },
+      env: { MEET_DATA_DIR, API_PORT, MEET_TURN: "1", MEET_TURN_PORT: "3479" },
       reuseExistingServer: false,
       timeout: 60_000,
     },

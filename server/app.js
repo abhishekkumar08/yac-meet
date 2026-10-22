@@ -4,6 +4,7 @@ import { WebSocketServer } from "ws";
 import { parseCode } from "../shared/codes.js";
 import { createHub } from "./hub.js";
 import { openStore } from "./store.js";
+import { startTurn } from "./turn.js";
 
 const BODY_MAX = 4096;
 /* This machine's own names: anything else in Host is a DNS-rebinding attempt. */
@@ -62,10 +63,11 @@ function originAllowed(req) {
   }
 }
 
-export async function startServer({ port, host = "127.0.0.1", dataDir }) {
+export async function startServer({ port, host = "127.0.0.1", dataDir, turn: turnOptions }) {
   const store = openStore(dataDir);
   const names = localHostnames();
-  const hub = createHub({ store });
+  const turn = turnOptions ? await startTurn(turnOptions) : null;
+  const hub = createHub({ store, ice: { iceServers: turn?.iceServers ?? [] } });
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
   wss.on("connection", (ws) => hub.handleConnection(ws));
 
@@ -130,6 +132,7 @@ export async function startServer({ port, host = "127.0.0.1", dataDir }) {
     close: () =>
       new Promise((resolve) => {
         hub.close();
+        turn?.stop();
         for (const ws of wss.clients) ws.terminate();
         server.close(() => resolve());
         server.closeAllConnections?.();
