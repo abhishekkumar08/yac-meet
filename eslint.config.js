@@ -26,7 +26,11 @@ export default [
   },
   { ...designSystemGuard, files: ["web/src/**/*.{js,jsx}"] },
   {
-    files: ["server/**/*.js", "shared/**/*.js", "scripts/**/*.js", "test/**/*.js", "e2e/**/*.js", "*.config.js", "web/*.config.js"],
+    files: ["e2e/**/*.js"],
+    languageOptions: { ecmaVersion: "latest", sourceType: "module", globals: { ...globals.node, ...globals.browser } },
+  },
+  {
+    files: ["server/**/*.js", "shared/**/*.js", "scripts/**/*.js", "test/**/*.js", "*.config.js", "web/*.config.js"],
     languageOptions: { ecmaVersion: "latest", sourceType: "module", globals: { ...globals.node, ...globals.es2021 } },
   },
 ];
