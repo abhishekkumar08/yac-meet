@@ -71,7 +71,7 @@ test("two people meet: waiting room, live video, chat, mute, end", async ({ brow
 
   await expect(guest.getByTestId("mic-toggle")).toHaveAttribute("data-state", "on");
   await host.getByTestId("panel-people").click();
-  await host.getByRole("button", { name: "More options: Gus" }).click();
+  await host.getByTestId("panel-body-people").getByRole("button", { name: "More options: Gus" }).click();
   await host.getByRole("menuitem", { name: "Mute" }).click();
   await expect(guest.getByTestId("mic-toggle")).toHaveAttribute("data-state", "off");
 

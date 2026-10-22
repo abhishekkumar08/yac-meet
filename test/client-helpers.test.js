@@ -55,3 +55,23 @@ test("wantedPeers keeps admitted, connected people in my breakout, minus me", ()
   assert.deepEqual(wantedPeers(room), ["a"]);
   assert.deepEqual(wantedPeers(null), []);
 });
+
+test("arrangeGallery: recent speakers first, then join order, paged by max tiles", async () => {
+  const { arrangeGallery } = await import("../web/src/lib/helpers.js");
+  const people = Array.from({ length: 7 }, (_, i) => ({ id: `p${i}`, joinedAt: i, video: true }));
+  const page0 = arrangeGallery(people, { lastSpoke: { p5: 200, p3: 100 }, maxTiles: 4, page: 0 });
+  assert.deepEqual(page0, { ids: ["p5", "p3", "p0", "p1"], others: 0, pages: 2, page: 0 });
+  assert.deepEqual(arrangeGallery(people, { lastSpoke: {}, maxTiles: 4, page: 1 }).ids, ["p4", "p5", "p6"]);
+  assert.equal(arrangeGallery(people, { lastSpoke: {}, maxTiles: 4, page: 9 }).page, 1);
+});
+
+test("arrangeGallery: hiding tiles without video keeps me and counts the rest", async () => {
+  const { arrangeGallery } = await import("../web/src/lib/helpers.js");
+  const people = [
+    { id: "me", joinedAt: 0, video: false },
+    { id: "a", joinedAt: 1, video: true },
+    { id: "b", joinedAt: 2, video: false },
+    { id: "c", joinedAt: 3, video: false },
+  ];
+  assert.deepEqual(arrangeGallery(people, { meId: "me", lastSpoke: {}, maxTiles: 9, hideNoVideo: true, page: 0 }), { ids: ["me", "a"], others: 2, pages: 1, page: 0 });
+});

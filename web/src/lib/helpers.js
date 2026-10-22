@@ -80,3 +80,12 @@ export function downloadBlob(blob, fileName) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
+
+/* Gallery order: most recent speakers first, then join order; one page of maxTiles at a time. */
+export function arrangeGallery(people, { meId = null, lastSpoke = {}, maxTiles = 16, hideNoVideo = false, page = 0 }) {
+  const shown = hideNoVideo ? people.filter((p) => p.id === meId || p.video) : people;
+  const sorted = [...shown].sort((a, b) => (lastSpoke[b.id] ?? -1) - (lastSpoke[a.id] ?? -1) || a.joinedAt - b.joinedAt);
+  const pages = Math.max(1, Math.ceil(sorted.length / maxTiles));
+  const at = Math.min(Math.max(page, 0), pages - 1);
+  return { ids: sorted.slice(at * maxTiles, (at + 1) * maxTiles).map((p) => p.id), others: people.length - shown.length, pages, page: at };
+}

@@ -5,7 +5,6 @@ import {
   Keyboard,
   LayoutGrid,
   MessageSquare,
-  MessagesSquare,
   Maximize,
   Minimize,
   MonitorUp,
@@ -15,14 +14,13 @@ import {
   Settings,
   Shield,
   Smile,
-  Split,
   Users,
-  BarChart3,
   Hand,
   EyeOff,
   Eye,
   FileText,
   PenLine,
+  Shapes,
   Subtitles,
 } from "lucide-react";
 import { Badge, Button, IconButton, Menu, Popover } from "@kasumi/ui";
@@ -116,9 +114,7 @@ export function ControlBar({ m, media, panel, setPanel, onLeave, openDialog, onR
         {panelButton("info", Info, C.info)}
         {panelButton("people", Users, C.people, mod ? room.waiting.length : 0)}
         {panelButton("chat", MessageSquare, C.chat, unread)}
-        {panelButton("polls", BarChart3, C.polls, room.polls.filter((p) => p.open && p.myVote === null).length)}
-        {panelButton("qa", MessagesSquare, C.qa)}
-        {(mod || (room.breakouts.open && room.settings.selfSelectBreakout)) && panelButton("breakouts", Split, C.breakouts)}
+        {panelButton("activities", Shapes, C.activities, room.polls.filter((p) => p.open && p.myVote === null).length)}
         {mod && panelButton("host", Shield, C.host)}
       </div>
     </footer>

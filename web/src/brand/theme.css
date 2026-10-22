@@ -27,24 +27,24 @@
 }
 
 .dark:not([data-palette]) {
-  --mw-canvas: 13 17 25;
-  --mw-surface: 24 29 40;
-  --mw-surface-subtle: 31 37 50;
-  --mw-surface-muted: 40 47 62;
-  --mw-fg: 236 240 247;
-  --mw-fg-muted: 170 180 196;
-  --mw-fg-subtle: 126 137 155;
-  --mw-line: 50 58 75;
-  --mw-line-muted: 38 45 59;
-  --mw-line-strong: 76 87 108;
+  --mw-canvas: 26 28 31;
+  --mw-surface: 37 39 43;
+  --mw-surface-subtle: 44 46 51;
+  --mw-surface-muted: 54 57 63;
+  --mw-fg: 232 234 237;
+  --mw-fg-muted: 189 193 198;
+  --mw-fg-subtle: 154 160 166;
+  --mw-line: 77 80 84;
+  --mw-line-muted: 60 63 67;
+  --mw-line-strong: 104 108 113;
   --mw-accent: 132 167 255;
   --mw-accent-hover: 163 190 255;
-  --mw-accent-subtle: 31 45 82;
+  --mw-accent-subtle: 33 44 74;
   --mw-accent-fg: 163 190 255;
-  --mw-fg-on-accent: 10 20 48;
+  --mw-fg-on-accent: 23 30 45;
   --mw-focus: 132 167 255;
-  --mw-surface-inverse: 236 240 247;
+  --mw-surface-inverse: 232 234 237;
   --mw-scrim: 0 0 0;
   --mw-ambient: none;
-  --mw-fg-inverse: 13 17 25;
+  --mw-fg-inverse: 26 28 31;
 }

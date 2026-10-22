@@ -13,3 +13,10 @@ const sfu = { port: Number(process.env.MEET_SFU_PORT ?? 3144), ips: lan ? ["0.0.
 
 const server = await startServer({ port, dataDir, turn, sfu });
 console.log(`yac meet API + signalling on http://127.0.0.1:${server.port}, media on ${sfu.announced ?? sfu.ips[0]}:${sfu.port}${turn ? `, relay on udp ${turn.ips.join(", ")}:${turn.port}` : ""}`);
+
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.once(signal, async () => {
+    await server.close();
+    process.exit(0);
+  });
+}

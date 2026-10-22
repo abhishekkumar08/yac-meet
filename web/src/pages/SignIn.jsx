@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Alert, AuthShell, Button, CredentialsForm, Input } from "@kasumi/ui";
-import { Logo } from "@/brand/Logo.jsx";
+import { LogoMark } from "@/brand/Logo.jsx";
 import { AUTH_COPY, BRAND, COPY } from "@/copy.js";
 import { api } from "@/lib/api.js";
 import { useAuth } from "@/lib/auth.jsx";
@@ -55,7 +55,7 @@ export function SignIn() {
   };
 
   return (
-    <AuthShell appName={BRAND} tagline={A.tagline} highlights={A.highlights} logo={<Logo />}>
+    <AuthShell appName={BRAND} tagline={A.tagline} highlights={A.highlights} logo={<LogoMark />}>
       {pending ? (
         <form onSubmit={verify} className="flex flex-col gap-4">
           <h1 className="text-2xl font-semibold text-fg">{A.totpTitle}</h1>

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Kbd, Modal, RadioGroup, SelectMenu, Switch, Tabs } from "@kasumi/ui";
+import { Kbd, Modal, RadioGroup, SelectMenu, Slider, Switch, Tabs } from "@kasumi/ui";
 import { DevicePickers } from "@/components/DevicePickers.jsx";
 import { EffectsPicker } from "@/components/EffectsPicker.jsx";
 import { StreamVideo } from "@/components/VideoTile.jsx";
@@ -65,20 +65,15 @@ export function SettingsDialog({ open, onClose, media, hideSelf, setHideSelf, in
   );
 }
 
-export function LayoutDialog({ open, onClose, layout, setLayout }) {
+export function LayoutDialog({ open, onClose, view, setView }) {
   const L = COPY.layout;
   return (
     <Modal open={open} onClose={onClose} title={L.title} size="sm">
-      <RadioGroup
-        legend={L.title}
-        name="layout"
-        value={layout}
-        onChange={(v) => (setLayout(v), onClose())}
-        options={[
-          { value: "gallery", label: L.gallery },
-          { value: "speaker", label: L.speaker },
-        ]}
-      />
+      <div className="flex flex-col gap-5">
+        <RadioGroup legend={L.mode} name="layout" value={view.mode} onChange={(mode) => setView({ mode })} options={L.modes} />
+        <Slider label={L.tiles} min={4} max={49} step={1} value={view.maxTiles} onChange={(maxTiles) => setView({ maxTiles })} />
+        <Switch label={L.hideNoVideo} checked={view.hideNoVideo} onChange={(hideNoVideo) => setView({ hideNoVideo })} />
+      </div>
     </Modal>
   );
 }

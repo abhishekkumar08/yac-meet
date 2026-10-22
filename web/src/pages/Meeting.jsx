@@ -4,6 +4,7 @@ import { Alert, Button, IconButton, Modal } from "@kasumi/ui";
 import { ControlBar } from "@/components/ControlBar.jsx";
 import { LayoutDialog, SettingsDialog, ShortcutsDialog } from "@/components/Dialogs.jsx";
 import { Stage } from "@/components/Stage.jsx";
+import { Activities } from "@/components/panels/Activities.jsx";
 import { Breakouts } from "@/components/panels/Breakouts.jsx";
 import { Chat } from "@/components/panels/Chat.jsx";
 import { HostControls } from "@/components/panels/HostControls.jsx";
@@ -23,6 +24,7 @@ const PANELS = {
   info: { title: COPY.info.title, Body: Info },
   people: { title: COPY.people.title, Body: People },
   chat: { title: COPY.chat.title, Body: Chat },
+  activities: { title: COPY.activities.title, Body: Activities },
   polls: { title: COPY.polls.title, Body: Polls },
   qa: { title: COPY.qa.title, Body: QA },
   breakouts: { title: COPY.breakouts.title, Body: Breakouts },
@@ -101,14 +103,19 @@ export function Meeting({ m, media }) {
   const mainVideoRef = useRef(null);
   const [panel, setPanel] = useState(null);
   const [pinned, setPinned] = useState(null);
-  const [layout, setLayoutState] = useState(prefs().layout ?? "gallery");
+  const [view, setViewState] = useState({ mode: "auto", maxTiles: 16, hideNoVideo: false, ...prefs().view });
   const [hideSelf, setHideSelfState] = useState(!!prefs().hideSelf);
   const [dialog, setDialog] = useState(null);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [seenChat, setSeenChat] = useState(room.chat.length);
   const pushToTalk = useRef(false);
 
-  const setLayout = (v) => (setLayoutState(v), savePrefs({ layout: v }));
+  const setView = (patch) =>
+    setViewState((v) => {
+      const next = { ...v, ...patch };
+      savePrefs({ view: next });
+      return next;
+    });
   const setHideSelf = (v) => (setHideSelfState(v), savePrefs({ hideSelf: v }));
 
   useEffect(() => {
@@ -202,7 +209,7 @@ export function Meeting({ m, media }) {
 
       <div className="relative flex min-h-0 flex-1 gap-3 p-3 sm:p-4">
         <main ref={stageRef} className="relative min-h-0 min-w-0 flex-1" aria-label={room.title}>
-          <Stage m={m} media={media} layout={layout} pinned={pinned} setPinned={setPinned} hideSelf={hideSelf} mainVideoRef={mainVideoRef} />
+          <Stage m={m} media={media} view={view} pinned={pinned} setPinned={setPinned} hideSelf={hideSelf} mainVideoRef={mainVideoRef} />
           {alone && (
             <div className="pointer-events-none absolute inset-x-0 top-6 mx-auto w-fit rounded-xl bg-surface/90 px-5 py-3 text-center shadow-overlay">
               <p className="font-medium text-fg">{S.alone}</p>
@@ -219,7 +226,7 @@ export function Meeting({ m, media }) {
               <IconButton icon={X} label={COPY.home.cancel} variant="ghost" onClick={() => setPanel(null)} />
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
-              <Panel.Body m={m} setPinned={setPinned} />
+              <Panel.Body m={m} setPinned={setPinned} setPanel={setPanel} onRecord={() => m.toggleRecording(stageRef.current)} />
             </div>
           </aside>
         )}
@@ -243,7 +250,7 @@ export function Meeting({ m, media }) {
         <AudioSink key={id} stream={r.cam} speakerId={media.speakerId} />
       ))}
       <SettingsDialog open={dialog === "settings"} onClose={() => setDialog(null)} media={media} hideSelf={hideSelf} setHideSelf={setHideSelf} />
-      <LayoutDialog open={dialog === "layout"} onClose={() => setDialog(null)} layout={layout} setLayout={setLayout} />
+      <LayoutDialog open={dialog === "layout"} onClose={() => setDialog(null)} view={view} setView={setView} />
       <ShortcutsDialog open={dialog === "shortcuts"} onClose={() => setDialog(null)} />
       <Modal
         open={confirmLeave}
