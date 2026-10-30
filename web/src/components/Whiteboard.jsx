@@ -27,7 +27,13 @@ function paint(ctx, stroke, size) {
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   ctx.beginPath();
-  stroke.points.forEach(([x, y], i) => (i ? ctx.lineTo(x * size.w, y * size.h) : ctx.moveTo(x * size.w, y * size.h)));
+  const { points } = stroke;
+  const { w, h } = size;
+  for (let i = 0; i < points.length; i++) {
+    const pt = points[i];
+    if (i) ctx.lineTo(pt[0] * w, pt[1] * h);
+    else ctx.moveTo(pt[0] * w, pt[1] * h);
+  }
   ctx.stroke();
 }
 
