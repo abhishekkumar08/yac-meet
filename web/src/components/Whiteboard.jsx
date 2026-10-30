@@ -55,8 +55,10 @@ export function Whiteboard({ m }) {
   useEffect(() => {
     const el = canvas.current;
     const dpr = window.devicePixelRatio || 1;
-    el.width = size.w * dpr;
-    el.height = size.h * dpr;
+    if (el.width !== size.w * dpr || el.height !== size.h * dpr) {
+      el.width = size.w * dpr;
+      el.height = size.h * dpr;
+    }
     const ctx = el.getContext("2d");
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = PAPER;
