@@ -28,6 +28,7 @@ export const COPY = {
   home: {
     title: "Meet face to face, from anywhere on your network",
     lede: "Start a call, share the link, talk face to face. Runs on your own machine and network.",
+    version: `v${import.meta.env.APP_VERSION}`,
     newMeeting: "New meeting",
     instant: "Start an instant meeting",
     later: "Create a meeting for later",

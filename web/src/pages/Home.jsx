@@ -248,6 +248,7 @@ export function Home() {
           {user && <Recordings />}
         </section>
       </main>
+      <footer className="mx-auto max-w-6xl px-4 pb-6 text-xs text-fg-subtle sm:px-6">{C.version}</footer>
 
       <Modal
         open={!!later}
