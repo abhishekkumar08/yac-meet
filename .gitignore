@@ -6,3 +6,10 @@ test-results
 playwright-report
 .DS_Store
 tmp
+licensing/
+.env
+*.licence
+backups/
+demo-data/
+.claude/
+tmp/

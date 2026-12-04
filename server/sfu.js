@@ -27,6 +27,16 @@ export async function startSfu({ port, ips = ["127.0.0.1"], announced = null } =
   const webRtcServer = await worker.createWebRtcServer({ listenInfos });
   const routers = new Map();
   const peers = new Map();
+  /* Capacity guard: the highest simulcast layer forwarded per media room (set by the hub). */
+  const caps = new Map();
+  const applyCap = (consumer, layer) =>
+    consumer.type === "simulcast" && consumer.appData.source === "cam" && !consumer.closed ? consumer.setPreferredLayers({ spatialLayer: layer, temporalLayer: 2 }).catch(() => {}) : null;
+
+  function setCap(key, layer) {
+    if (caps.get(key) === layer) return;
+    caps.set(key, layer);
+    for (const peer of peers.values()) if (peer.key === key) for (const c of peer.consumers.values()) applyCap(c, layer);
+  }
 
   const router = (key) => {
     if (!routers.has(key)) routers.set(key, worker.createRouter({ mediaCodecs: CODECS }));
@@ -47,6 +57,7 @@ export async function startSfu({ port, ips = ["127.0.0.1"], announced = null } =
     if (![...peers.values()].some((p) => p.key === peer.key)) {
       routers.get(peer.key)?.then((r) => r.close());
       routers.delete(peer.key);
+      caps.delete(peer.key);
     }
   }
 
@@ -124,18 +135,19 @@ export async function startSfu({ port, ips = ["127.0.0.1"], announced = null } =
           peer.consumers.delete(id);
         }
       }
-      const consumer = await t.consume({ producerId: data.producerId, rtpCapabilities: data.rtpCapabilities, paused: true });
+      const source = [...owner.producers.values()].find((x) => x.id === data.producerId).appData.source;
+      const consumer = await t.consume({ producerId: data.producerId, rtpCapabilities: data.rtpCapabilities, paused: true, appData: { source } });
       if (peers.get(pid) !== peer) {
         consumer.close();
         throw new SfuError("moved");
       }
       peer.consumers.set(consumer.id, consumer);
+      if (caps.has(key)) await applyCap(consumer, caps.get(key));
       consumer.on("transportclose", () => peer.consumers.delete(consumer.id));
       consumer.on("producerclose", () => {
         peer.consumers.delete(consumer.id);
         notify([pid], { event: "producerClosed", producerId: data.producerId });
       });
-      const source = [...owner.producers.values()].find((x) => x.id === data.producerId).appData.source;
       return { id: consumer.id, producerId: data.producerId, kind: consumer.kind, rtpParameters: consumer.rtpParameters, source };
     }
 
@@ -153,6 +165,9 @@ export async function startSfu({ port, ips = ["127.0.0.1"], announced = null } =
     handle,
     closePeer,
     keyOf: (pid) => peers.get(pid)?.key ?? null,
+    setCap,
+    capOf: (key) => caps.get(key) ?? null,
+    alive: () => !worker.closed,
     closeSource: (pid, source) => peers.get(pid)?.producers.get(source)?.close(),
     close: () => worker.close(),
   };

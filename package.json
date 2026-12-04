@@ -21,12 +21,14 @@
     "reset-password": "node scripts/reset-password.js"
   },
   "dependencies": {
+    "@electric-sql/pglite": "0.5.13",
     "@kasumi/ui": "file:../kasumi",
     "@mediapipe/selfie_segmentation": "^0.1.1675465747",
     "lucide-react": "^0.298.0",
     "mediasoup": "^3.28.0",
     "mediasoup-client": "^3.24.4",
     "node-turn": "^0.0.6",
+    "pg": "8.23.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.30.6",
@@ -45,5 +47,10 @@
     "postcss": "^8.5.31",
     "tailwindcss": "^3.4.19",
     "vite": "^8.3.5"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "mediasoup"
+    ]
   }
 }

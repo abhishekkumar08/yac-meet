@@ -4,12 +4,9 @@
  * Hands the UI the same shape the mesh did: onRemote(peerId, { cam, screen }).
  */
 import { Device } from "mediasoup-client";
+import { LAYERS } from "@shared/quality.js";
 
-const SIMULCAST = [
-  { rid: "r0", maxBitrate: 150_000, scaleResolutionDownBy: 4 },
-  { rid: "r1", maxBitrate: 500_000, scaleResolutionDownBy: 2 },
-  { rid: "r2", maxBitrate: 1_200_000 },
-];
+const SIMULCAST = LAYERS.map(({ rid, maxBitrate, scaleResolutionDownBy }) => ({ rid, maxBitrate, scaleResolutionDownBy }));
 const SLOT_SOURCE = { audio: "mic", video: "cam", screen: "screen" };
 
 export function createSfuMedia({ request, onRemote, ice = { iceServers: [] } }) {

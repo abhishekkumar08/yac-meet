@@ -36,14 +36,20 @@ const done = (effects = [], changed = true) => ({ effects, changed });
 const FORBIDDEN = { error: "forbidden" };
 const INVALID = { error: "invalid" };
 
-export function createRoom({ code, title, banned = [] }) {
+/* limits come from the organization's plan and settings; null fields mean "no limit". */
+export const NO_LIMITS = { participants: MAX_PARTICIPANTS, meetingMinutes: null, recording: true, breakouts: true };
+const END_WARNING_MS = 5 * 60 * 1000;
+
+export function createRoom({ code, title, banned = [], limits = NO_LIMITS, waitingRoom = false }) {
   return {
     code,
     title: title || "Meeting",
+    limits: { ...NO_LIMITS, ...limits },
+    warnedEnd: false,
     startedAt: null,
     ended: false,
     locked: false,
-    settings: { waitingRoom: false, chat: "all", screenShare: "all", allowUnmute: true, allowRename: true, selfSelectBreakout: false },
+    settings: { waitingRoom: !!waitingRoom, chat: "all", screenShare: "all", allowUnmute: true, allowRename: true, selfSelectBreakout: false },
     participants: new Map(),
     banned: new Set(banned),
     chat: [],
@@ -82,7 +88,7 @@ export function join(room, { clientId, name, isOwner = false, userId = null, aud
     removeSeat(room, old.id);
     effects.push({ type: "kick", id: old.id, reason: "replaced" });
   }
-  if (room.participants.size >= MAX_PARTICIPANTS) return { error: "full" };
+  if (room.participants.size >= Math.min(MAX_PARTICIPANTS, room.limits.participants ?? MAX_PARTICIPANTS)) return { error: "full" };
 
   const waiting = room.settings.waitingRoom && !isOwner;
   const p = {
@@ -524,6 +530,7 @@ const ACTIONS = {
   }],
 
   record: [SELF, (room, p, a, now) => {
+    if (a.on && !room.limits.recording) return { error: "plan" };
     const mayStop = p.role === "host" || room.recording?.by === p.id;
     if (a.on ? p.role !== "host" : !mayStop) return FORBIDDEN;
     room.recording = a.on ? { by: p.id, since: now } : null;
@@ -546,7 +553,25 @@ export function act(room, actorId, action, now) {
   if (p.state !== "in" || room.ended) return FORBIDDEN;
   if (level === MOD && !isMod(p)) return FORBIDDEN;
   if (level === HOST && p.role !== "host") return FORBIDDEN;
+  if (action.type.startsWith("breakout.") && action.type !== "breakout.join" && !room.limits.breakouts) return { error: "plan" };
   return run(room, p, action, now);
+}
+
+export const endsAt = (room) => (room.limits.meetingMinutes && room.startedAt ? room.startedAt + room.limits.meetingMinutes * 60_000 : null);
+
+/* The plan's meeting length: a warning five minutes before, then the meeting ends for everyone. */
+export function checkTime(room, now) {
+  const end = endsAt(room);
+  if (!end || room.ended) return [];
+  if (now >= end) {
+    room.ended = true;
+    return [{ type: "end", reason: "time_limit" }];
+  }
+  if (!room.warnedEnd && now >= end - END_WARNING_MS) {
+    room.warnedEnd = true;
+    return [eventTo("all", { kind: "ending", at: end })];
+  }
+  return [];
 }
 
 /* ---------- per-viewer snapshot ---------- */
@@ -559,6 +584,8 @@ export function view(room, viewerId) {
     title: room.title,
     you: viewerId,
     startedAt: room.startedAt,
+    endsAt: endsAt(room),
+    limits: { participants: room.limits.participants, recording: room.limits.recording, breakouts: room.limits.breakouts },
     ended: room.ended,
     locked: room.locked,
     settings: { ...room.settings },

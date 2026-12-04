@@ -8,10 +8,17 @@
  *                       └──────── join {session} ────────┘
  */
 import { randomUUID } from "node:crypto";
-import { act, createRoom, disconnect, expire, GRACE_MS, join, leave, reconnect, view } from "../shared/room.js";
+import { act, checkTime, createRoom, disconnect, expire, GRACE_MS, join, leave, reconnect, view } from "../shared/room.js";
+import { qualityCap } from "../shared/quality.js";
 import { SfuError } from "./sfu.js";
+import { reportError } from "./log.js";
 
-export function createHub({ store, sfu, ice = { iceServers: [] } }) {
+/*
+ * joinPolicy(meeting, user) → { error } | { limits, waitingRoom, isOwner }: the organization's
+ * guest policy, plan limits and read-only state, decided by the app.
+ * iceFor() → ICE servers for one person (TURN credentials expire, so each join gets fresh ones).
+ */
+export function createHub({ store, sfu, iceFor = () => [], joinPolicy = async () => ({}), egressMbps, metrics }) {
   const rooms = new Map();
   const sockets = new Map();
   const sessions = new Map();
@@ -26,11 +33,25 @@ export function createHub({ store, sfu, ice = { iceServers: [] } }) {
     sockets.set(pid, ws);
   }
 
-  function broadcast(room) {
-    for (const p of inside(room)) send(sockets.get(p.id), { t: "state", room: view(room, p.id) });
+  const mediaKey = (room, p) => `${room.code}:${p.breakout ?? "main"}`;
+
+  /* Capacity guard: one video layer cap per media room, from its size and the egress budget. */
+  function caps(room) {
+    const counts = new Map();
+    for (const p of inside(room)) counts.set(mediaKey(room, p), (counts.get(mediaKey(room, p)) ?? 0) + 1);
+    const out = new Map();
+    for (const [key, n] of counts) {
+      const cap = qualityCap(n, egressMbps);
+      out.set(key, cap);
+      sfu.setCap?.(key, cap.layer);
+    }
+    return out;
   }
 
-  const mediaKey = (room, p) => `${room.code}:${p.breakout ?? "main"}`;
+  function broadcast(room) {
+    const quality = caps(room);
+    for (const p of inside(room)) send(sockets.get(p.id), { t: "state", room: { ...view(room, p.id), quality: quality.get(mediaKey(room, p)) ?? null } });
+  }
 
   /* Anyone whose room changed (breakouts) loses their old media session; a screen stops with presenting. */
   function syncMedia(room) {
@@ -61,18 +82,27 @@ export function createHub({ store, sfu, ice = { iceServers: [] } }) {
         const to = e.to === "all" ? inside(room).map((p) => p.id) : e.to;
         for (const id of to) send(sockets.get(id), { t: "event", ...e.event });
       } else if (e.type === "kick") {
-        if (e.reason === "removed") for (const clientId of room.banned) store.ban(room.code, clientId);
+        if (e.reason === "removed") for (const clientId of room.banned) store.ban(room.code, clientId).catch((err) => reportError(err, { where: "ban" }));
         drop(e.id, e.reason);
       } else if (e.type === "end") {
-        for (const id of [...room.participants.keys()]) drop(id, "ended");
+        for (const id of [...room.participants.keys()]) drop(id, e.reason ?? "ended");
         rooms.delete(room.code);
         ended.add(room.code);
       }
     }
   }
 
-  function onJoin(ws, msg) {
-    if (ws.seat) return;
+  async function onJoin(ws, msg) {
+    if (ws.seat || ws.joining) return;
+    ws.joining = true;
+    try {
+      await joinNow(ws, msg);
+    } finally {
+      ws.joining = false;
+    }
+  }
+
+  async function joinNow(ws, msg) {
     const resumed = typeof msg.session === "string" && sessions.get(msg.session);
     if (resumed && resumed.code === msg.code) {
       const room = rooms.get(resumed.code);
@@ -81,17 +111,21 @@ export function createHub({ store, sfu, ice = { iceServers: [] } }) {
         sockets.get(p.id)?.terminate();
         reconnect(room, p.id);
         bind(ws, room.code, p.id);
-        send(ws, { t: p.state === "in" ? "joined" : "waiting", you: p.id, session: msg.session, resumed: true, ice });
+        send(ws, { t: p.state === "in" ? "joined" : "waiting", you: p.id, session: msg.session, resumed: true, ice: { iceServers: iceFor() } });
         broadcast(room);
         return;
       }
     }
-    const meeting = store.get(msg.code);
+    const meeting = typeof msg.code === "string" ? await store.get(msg.code) : null;
     if (!meeting) return send(ws, { t: "error", code: "not_found" });
-    const isOwner = !!ws.user && meeting.ownerId === ws.user.id;
+    const policy = await joinPolicy(meeting, ws.user);
+    if (ws.readyState !== 1 || ws.seat) return;
+    if (policy.error) return send(ws, { t: "error", code: policy.error });
+    const isOwner = !!policy.isOwner;
     if (ended.has(meeting.code) && !isOwner) return send(ws, { t: "error", code: "ended" });
     ended.delete(meeting.code);
-    const room = rooms.get(meeting.code) ?? createRoom({ code: meeting.code, title: meeting.title, banned: meeting.banned });
+    const room = rooms.get(meeting.code) ?? createRoom({ code: meeting.code, title: meeting.title, banned: meeting.banned, limits: policy.limits, waitingRoom: policy.waitingRoom });
+    room.orgId = meeting.orgId;
     rooms.set(room.code, room);
     const res = join(room, { clientId: msg.clientId, name: msg.name, isOwner, userId: ws.user?.id ?? null, audio: msg.audio, video: msg.video }, Date.now());
     if (res.error) return send(ws, { t: "error", code: res.error });
@@ -99,7 +133,7 @@ export function createHub({ store, sfu, ice = { iceServers: [] } }) {
     sessions.set(session, { code: room.code, pid: res.participant.id });
     bind(ws, room.code, res.participant.id);
     emptySince.delete(room.code);
-    send(ws, { t: res.status === "in" ? "joined" : "waiting", you: res.participant.id, session, ice });
+    send(ws, { t: res.status === "in" ? "joined" : "waiting", you: res.participant.id, session, ice: { iceServers: iceFor() } });
     apply(room, res.effects);
     broadcast(room);
   }
@@ -159,7 +193,7 @@ export function createHub({ store, sfu, ice = { iceServers: [] } }) {
       }
       const handler = handlers[msg?.t];
       if (!handler || (msg.t !== "join" && (!ws.seat || !rooms.has(ws.seat.code)))) return;
-      handler(ws, msg);
+      Promise.resolve(handler(ws, msg)).catch((err) => reportError(err, { where: "hub", t: msg.t }));
     });
     ws.on("close", () => {
       const seat = ws.seat;
@@ -174,17 +208,30 @@ export function createHub({ store, sfu, ice = { iceServers: [] } }) {
   }
 
   function tick(now = Date.now()) {
+    let live = 0;
+    let people = 0;
     for (const room of [...rooms.values()]) {
+      const timeEffects = checkTime(room, now);
+      if (timeEffects.length) {
+        apply(room, timeEffects);
+        if (!rooms.has(room.code)) continue;
+      }
       const { changed } = expire(room, now);
+      const n = inside(room).length;
+      if (n) live += 1;
+      people += n;
       for (const [token, s] of sessions) if (s.code === room.code && !room.participants.has(s.pid)) sessions.delete(token);
       if (room.participants.size === 0) {
         if (!emptySince.has(room.code)) emptySince.set(room.code, now);
         else if (now - emptySince.get(room.code) >= GRACE_MS) rooms.delete(room.code);
-      } else if (changed) {
+      } else if (changed || timeEffects.length) {
         syncMedia(room);
         broadcast(room);
       }
     }
+    metrics?.set("meetings_live", live);
+    metrics?.set("participants_live", people);
+    metrics?.set("ws_connections", sockets.size);
   }
 
   function heartbeat() {
@@ -212,6 +259,17 @@ export function createHub({ store, sfu, ice = { iceServers: [] } }) {
       const room = rooms.get(code);
       const count = room ? inside(room).length : 0;
       return { count, waitingRoom: !!room?.settings.waitingRoom };
+    },
+    /* Tells everyone the server is stopping, so their app can reconnect when it is back. */
+    shutdown() {
+      for (const ws of sockets.values()) send(ws, { t: "event", kind: "server-restart" });
+    },
+    endMeetingsOf(orgId, reason = "ended") {
+      for (const room of [...rooms.values()]) {
+        if (room.orgId !== orgId) continue;
+        room.ended = true;
+        apply(room, [{ type: "end", reason }]);
+      }
     },
     close() {
       clearInterval(tickTimer);

@@ -1,314 +1,252 @@
+/*
+ * The server: HTTP API, WebSocket signalling, media server, and (in production) the built web app.
+ *
+ *   request ─host check─► rate limit ─► CSRF (writes) ─► route ─► session ─► permission ─► handler
+ *                                                                    │
+ *                                     every query is scoped by the signed-in user's org_id
+ */
 import { createServer } from "node:http";
-import { networkInterfaces } from "node:os";
+import { join } from "node:path";
 import { WebSocketServer } from "ws";
-import { parseCode } from "../shared/codes.js";
-import { openAccounts, SESSION_IDLE_MS } from "./accounts.js";
+import { can } from "../shared/roles.js";
+import { openAccounts } from "./accounts.js";
+import { openAudit } from "./audit.js";
+import { openBilling } from "./billing/index.js";
+import { openDb } from "./db.js";
+import { allowedHostnames, clearedCookie, clientIp, cookieValue, createRateLimiter, hostAllowed, HttpError, originAllowed, readJson, securityHeaders, serveStatic, sessionCookie } from "./http.js";
 import { createHub } from "./hub.js";
+import { iceServersFor } from "./ice.js";
+import { importLegacy } from "./legacy.js";
+import { log, reportError } from "./log.js";
+import { openMailer } from "./mailer.js";
+import { createMetrics } from "./metrics.js";
+import { openOrgs } from "./orgs.js";
+import { openRecordings } from "./recordings.js";
+import { openSso } from "./sso.js";
 import { openStore } from "./store.js";
 import { startSfu } from "./sfu.js";
 import { startTurn } from "./turn.js";
-import { openVault } from "./vault.js";
-import { MAX_CHUNK, MIME_TYPES, openRecordings } from "./recordings.js";
-import { calendarFeed } from "./ics.js";
+import { masterKeys, openVault } from "./vault.js";
+import { adminRoutes } from "./routes/admin.js";
+import { coreRoutes } from "./routes/core.js";
+import { joinPolicy } from "./policy.js";
 
-const BODY_MAX = 4096;
-const COOKIE = "ym_session";
+export { HttpError };
 
-/* This machine's own names: anything else in Host is a DNS-rebinding attempt. */
-function localHostnames() {
-  const ips = Object.values(networkInterfaces()).flat().filter(Boolean).map((i) => (i.family === "IPv6" ? `[${i.address}]` : i.address));
-  return new Set(["localhost", "127.0.0.1", "[::1]", ...ips]);
-}
+export const PRODUCT = { name: "yac meet" };
 
-export class HttpError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
+const SWEEP_MS = 60 * 60 * 1000;
+const AUTH_PATHS = /^\/api\/(auth\/|setup$|invites\/[^/]+\/accept$|sso\/)/;
 
-function readRaw(req, limit) {
-  return new Promise((resolve, reject) => {
-    let size = 0;
-    const chunks = [];
-    req.on("data", (c) => {
-      size += c.length;
-      if (size <= limit) chunks.push(c);
-    });
-    req.on("end", () => (size > limit ? reject(new HttpError(413, "too large")) : resolve(Buffer.concat(chunks))));
-    req.on("error", reject);
+/*
+ * options: everything from loadConfig() plus, for tests and tools,
+ *   db (an open database), clock, publicKeys (licence keys), turn / sfu overrides.
+ */
+export async function startServer(options) {
+  const cfg = { mode: "hosted", host: "127.0.0.1", ice: { stunUrls: [], turnUrls: [], turnSecret: null, ttl: 43200, builtin: false }, allowedHosts: [], egressMbps: 300, currency: "INR", ...options };
+  const clock = cfg.clock ?? { now: () => Date.now() };
+  const metrics = createMetrics();
+  const vault = openVault(cfg.keys ?? masterKeys({ dataDir: cfg.dataDir }));
+  const ownDb = !cfg.db;
+  const db = cfg.db ?? (await openDb({ url: cfg.databaseUrl, dir: cfg.databaseUrl ? undefined : join(cfg.dataDir, "pg") }));
+  const recordingsDir = cfg.recordingsDir ?? join(cfg.dataDir, "recordings");
+
+  const orgs = openOrgs(db);
+  const accounts = openAccounts(db, vault, { clock, productName: PRODUCT.name });
+  const store = openStore(db);
+  const recordings = openRecordings(db, vault, recordingsDir);
+  const audit = openAudit(db);
+  const mailer = openMailer(db);
+  const billing = openBilling(db, { mode: cfg.mode, currency: cfg.currency, publicKeys: cfg.publicKeys, clock });
+  const publicUrlOf = (req) => cfg.publicUrl ?? `${req?.headers["x-forwarded-proto"] === "https" && cfg.trustProxy ? "https" : "http"}://${req?.headers.host ?? `127.0.0.1:${cfg.port}`}`;
+  let lastHost = null;
+  const sso = openSso(db, vault, { publicUrl: () => cfg.publicUrl ?? (lastHost ? `http://${lastHost}` : `http://127.0.0.1:${cfg.port}`), allowPrivate: !!cfg.ssoAllowPrivate, allowHttp: !!cfg.ssoAllowHttp, clock });
+
+  const imported = await importLegacy({ db, vault, dataDir: cfg.dataDir, mode: cfg.mode, legacyKeys: cfg.legacyKeys, billing });
+  if (imported) log("info", "imported legacy data", imported.counts);
+
+  const turn = cfg.turn ?? (cfg.ice.builtin ? { port: cfg.turnPort ?? 3478, ips: ["127.0.0.1", ...(cfg.lan && cfg.sfu?.announced ? [cfg.sfu.announced] : [])] } : null);
+  const relay = turn ? await startTurn(turn) : null;
+  const sfu = await startSfu(cfg.sfu ?? {});
+  const hub = createHub({
+    store,
+    sfu,
+    iceFor: () => iceServersFor(cfg.ice, relay, clock.now()),
+    joinPolicy: (meeting, user) => joinPolicy({ orgs, billing, meeting, user }),
+    egressMbps: cfg.egressMbps,
+    metrics,
   });
-}
 
-function readJson(req) {
-  return new Promise((resolve, reject) => {
-    let size = 0;
-    const chunks = [];
-    req.on("data", (c) => {
-      size += c.length;
-      if (size <= BODY_MAX) chunks.push(c);
-    });
-    req.on("end", () => {
-      if (size > BODY_MAX) return reject(new HttpError(413, "too large"));
-      let body;
-      try {
-        body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : {};
-      } catch {
-        return reject(new HttpError(400, "bad json"));
-      }
-      if (!body || typeof body !== "object" || Array.isArray(body)) return reject(new HttpError(400, "bad json"));
-      resolve(body);
-    });
-    req.on("error", reject);
-  });
-}
+  const limiter = createRateLimiter();
+  const allowed = allowedHostnames(cfg.allowedHosts, !cfg.production || cfg.allowedHosts.length === 0);
+  const https = cfg.publicUrl?.startsWith("https:");
+  const baseHeaders = securityHeaders(https);
 
-export function cookieValue(req, name = COOKIE) {
-  for (const part of (req.headers.cookie ?? "").split(";")) {
-    const [k, ...v] = part.trim().split("=");
-    if (k === name) return decodeURIComponent(v.join("="));
-  }
-  return null;
-}
-
-const sessionCookie = (token) => `${COOKIE}=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Expires=${new Date(Date.now() + SESSION_IDLE_MS).toUTCString()}`;
-const clearedCookie = `${COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT`;
-
-function hostAllowed(req, names) {
-  try {
-    return names.has(new URL(`http://${req.headers.host}`).hostname);
-  } catch {
-    return false;
-  }
-}
-
-function originAllowed(req) {
-  const origin = req.headers.origin;
-  if (!origin) return true;
-  try {
-    return new URL(origin).host === req.headers.host;
-  } catch {
-    return false;
-  }
-}
-
-function startsAtFrom(value) {
-  if (value == null) return null;
-  const d = new Date(value);
-  if (typeof value !== "string" || Number.isNaN(d.getTime())) throw new HttpError(400, "bad startsAt");
-  return d.toISOString();
-}
-
-export async function startServer({ port, host = "127.0.0.1", dataDir, turn: turnOptions, sfu: sfuOptions = {} }) {
-  const vault = openVault(dataDir);
-  const store = openStore(dataDir, vault);
-  const accounts = openAccounts(dataDir);
-  const recordings = openRecordings(dataDir, vault);
-  recordings.sweep();
-  const sweepTimer = setInterval(() => recordings.sweep(), 60 * 60 * 1000);
-  sweepTimer.unref();
-  const names = localHostnames();
-  const turn = turnOptions ? await startTurn(turnOptions) : null;
-  const sfu = await startSfu(sfuOptions);
-  const hub = createHub({ store, sfu, ice: { iceServers: turn?.iceServers ?? [] } });
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
-  wss.on("connection", (ws, req) => {
-    const user = accounts.session(cookieValue(req));
+  wss.on("connection", (ws, req, user) => {
     ws.user = user && !user.passwordExpired ? user : null;
     hub.handleConnection(ws);
   });
 
   const send = (res, status, body, headers = {}) => {
-    res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", ...headers });
+    res.writeHead(status, { ...baseHeaders, "content-type": "application/json", "cache-control": "no-store", ...headers });
     res.end(body === undefined ? undefined : JSON.stringify(body));
   };
 
-  const publicMeeting = (m, user) => {
-    const { count, waitingRoom } = hub.liveInfo(m.code);
-    return { code: m.code, title: m.title, startsAt: m.startsAt, personal: !!m.personal, live: count > 0, count, waitingRoom, owned: !!user && m.ownerId === user.id };
+  /* Shared helpers handed to the route modules. */
+  const svc = {
+    cfg,
+    clock,
+    db,
+    vault,
+    orgs,
+    accounts,
+    store,
+    recordings,
+    audit,
+    mailer,
+    billing,
+    sso,
+    hub,
+    sfu,
+    relay,
+    metrics,
+    send,
+    product: PRODUCT,
+    baseHeaders,
+    publicUrlOf,
+    signedIn: (res, status, { user, token }, extra = {}) => send(res, status, { user, ...extra }, { "set-cookie": sessionCookie(token) }),
+    clearedCookie,
+    needUser(ctx) {
+      if (!ctx.user) throw new HttpError(401, "sign_in");
+      return ctx.user;
+    },
+    async org(ctx) {
+      ctx.orgCache ??= await orgs.get(svc.needUser(ctx).orgId);
+      return ctx.orgCache;
+    },
+    async access(ctx) {
+      ctx.accessCache ??= await billing.access(await svc.org(ctx));
+      return ctx.accessCache;
+    },
+    async writable(ctx) {
+      const a = await svc.access(ctx);
+      if (a.readOnly) throw new HttpError(403, "read_only");
+      return a;
+    },
+    record: (ctx, action, target = null, meta = {}) => audit.record(ctx.user.orgId, ctx.user.id, action, target, meta),
   };
 
-  const needUser = (ctx) => {
-    if (!ctx.user) throw new HttpError(401, "sign_in");
-    return ctx.user;
-  };
-
-  const signedIn = (res, status, { user, token }) => send(res, status, { user }, { "set-cookie": sessionCookie(token) });
-
-  /* [method, path pattern, handler(ctx, ...captures)] */
-  const routes = [
-    ["GET", /^\/api\/health$/, () => ({ ok: true })],
-
-    ["POST", /^\/api\/auth\/signup$/, async ({ body, res }) => {
-      const out = await accounts.signUp(body);
-      if (out.error) throw new HttpError(out.error === "email_taken" ? 409 : 400, out.error);
-      return signedIn(res, 201, await accounts.signIn({ email: body.email, password: body.password }));
-    }],
-    ["POST", /^\/api\/auth\/signin$/, async ({ body, res }) => {
-      const out = await accounts.signIn(body);
-      if (out.error) throw new HttpError(out.error === "locked" ? 429 : 401, out.error);
-      return signedIn(res, 200, out);
-    }],
-    ["POST", /^\/api\/auth\/signout$/, ({ req, res }) => {
-      accounts.signOut(cookieValue(req));
-      send(res, 204, undefined, { "set-cookie": clearedCookie });
-    }, { expiredOk: true }],
-
-    ["GET", /^\/api\/me$/, (ctx) => ({ user: needUser(ctx) }), { expiredOk: true }],
-    ["PATCH", /^\/api\/me$/, (ctx) => {
-      const out = accounts.rename(needUser(ctx).id, ctx.body.name);
-      if (out.error) throw new HttpError(400, out.error);
-      return out;
-    }],
-    ["POST", /^\/api\/me\/password$/, async (ctx) => {
-      const out = await accounts.changePassword(needUser(ctx).id, ctx.body.current, ctx.body.next);
-      if (out.error) throw new HttpError(400, out.error);
-      send(ctx.res, 204, undefined, { "set-cookie": clearedCookie });
-    }, { expiredOk: true }],
-    ["POST", /^\/api\/me\/totp\/begin$/, (ctx) => {
-      const out = accounts.beginTotp(needUser(ctx).id);
-      if (out.error) throw new HttpError(400, out.error);
-      return out;
-    }],
-    ["POST", /^\/api\/me\/totp\/confirm$/, (ctx) => {
-      const out = accounts.confirmTotp(needUser(ctx).id, ctx.body.code);
-      if (out.error) throw new HttpError(400, out.error);
-      return out;
-    }],
-    ["POST", /^\/api\/me\/totp\/disable$/, (ctx) => {
-      const out = accounts.disableTotp(needUser(ctx).id, ctx.body.code);
-      if (out.error) throw new HttpError(400, out.error);
-      return out;
-    }],
-    ["POST", /^\/api\/me\/feed$/, (ctx) => {
-      const token = accounts.newFeedToken(needUser(ctx).id);
-      const origin = ctx.req.headers.origin ?? `http://${ctx.req.headers.host}`;
-      return { url: `${origin}/api/calendar/${token}.ics` };
-    }],
-    ["GET", /^\/api\/calendar\/([A-Za-z0-9_-]+)\.ics$/, ({ res, req }, token) => {
-      const user = accounts.userByFeedToken(token);
-      if (!user) throw new HttpError(404, "not_found");
-      const origin = `http://${req.headers.host}`;
-      res.writeHead(200, { "content-type": "text/calendar; charset=utf-8", "cache-control": "no-store" });
-      res.end(calendarFeed(store.ownedBy(user.id).filter((m) => m.startsAt), origin));
-    }],
-
-    ["POST", /^\/api\/meetings$/, (ctx) => {
-      const user = needUser(ctx);
-      const { title: raw, startsAt, personal } = ctx.body;
-      const fallback = personal === true ? `${user.name}'s room` : "Meeting";
-      const title = typeof raw === "string" && raw.trim() ? raw.trim().slice(0, 120) : fallback;
-      const meeting = store.create({ title, startsAt: personal === true ? null : startsAtFrom(startsAt), ownerId: user.id, personal: personal === true });
-      return send(ctx.res, 201, publicMeeting(meeting, user));
-    }],
-    ["GET", /^\/api\/meetings\/mine$/, (ctx) => store.ownedBy(needUser(ctx).id).map((m) => publicMeeting(m, ctx.user))],
-    ["GET", /^\/api\/meetings$/, ({ url, user }) => {
-      const codes = (url.searchParams.get("codes") ?? "").split(",").map(parseCode).filter(Boolean).slice(0, 100);
-      return codes.map((c) => store.get(c)).filter(Boolean).map((m) => publicMeeting(m, user));
-    }],
-    ["GET", /^\/api\/meetings\/([^/]+)$/, ({ user }, code) => {
-      const m = store.get(parseCode(decodeURIComponent(code)));
-      if (!m) throw new HttpError(404, "not_found");
-      return publicMeeting(m, user);
-    }],
-    ["POST", /^\/api\/recordings$/, (ctx) => {
-      const user = needUser(ctx);
-      const meeting = store.get(parseCode(String(ctx.body.code ?? "")));
-      if (!meeting || hub.recorderUserId(meeting.code) !== user.id) throw new HttpError(403, "forbidden");
-      if (!MIME_TYPES.has(ctx.body.mime)) throw new HttpError(415, "bad_type");
-      return send(ctx.res, 201, recordings.create({ ownerId: user.id, code: meeting.code, title: meeting.title, mime: ctx.body.mime }));
-    }],
-    ["POST", /^\/api\/recordings\/([^/]+)\/chunks$/, async (ctx, id) => {
-      const user = needUser(ctx);
-      const out = recordings.append(id, user.id, await readRaw(ctx.req, MAX_CHUNK + 1));
-      if (!out) throw new HttpError(404, "not_found");
-      if (out === "too_large") throw new HttpError(413, "too large");
-      if (out === "bad_type") throw new HttpError(415, "bad_type");
-      send(ctx.res, 204);
-    }, { raw: true }],
-    ["POST", /^\/api\/recordings\/([^/]+)\/finish$/, (ctx, id) => {
-      const rec = recordings.finish(id, needUser(ctx).id, ctx.body.durationMs);
-      if (!rec) throw new HttpError(404, "not_found");
-      return rec;
-    }],
-    ["GET", /^\/api\/recordings$/, (ctx) => recordings.list(needUser(ctx).id)],
-    ["GET", /^\/api\/recordings\/([^/]+)\/file$/, (ctx, id) => {
-      const rec = recordings.open(id, needUser(ctx).id);
-      if (!rec) throw new HttpError(404, "not_found");
-      const disposition = ctx.url.searchParams.get("download") === "1" ? "attachment" : "inline";
-      ctx.res.writeHead(200, { "content-type": rec.mime, "content-length": rec.size, "cache-control": "no-store", "content-disposition": `${disposition}; filename="recording-${id.slice(0, 8)}.webm"` });
-      try {
-        for (const chunk of rec.chunks()) ctx.res.write(chunk);
-        ctx.res.end();
-      } catch {
-        ctx.res.destroy();
-      }
-    }],
-    ["DELETE", /^\/api\/recordings\/([^/]+)$/, (ctx, id) => {
-      if (!recordings.remove(id, needUser(ctx).id)) throw new HttpError(404, "not_found");
-      send(ctx.res, 204);
-    }],
-
-    ["DELETE", /^\/api\/meetings\/([^/]+)$/, (ctx, code) => {
-      if (!store.remove(parseCode(decodeURIComponent(code)), needUser(ctx).id)) throw new HttpError(404, "not_found");
-      send(ctx.res, 204);
-    }],
-  ];
+  const routes = [...coreRoutes(svc), ...adminRoutes(svc)];
 
   async function route(req, res) {
     const url = new URL(req.url, "http://x");
     const write = req.method !== "GET" && req.method !== "HEAD";
+    const ip = clientIp(req, cfg.trustProxy);
     if (write && (!originAllowed(req) || req.headers["sec-fetch-site"] === "cross-site")) throw new HttpError(403, "forbidden");
+    if (AUTH_PATHS.test(url.pathname) && !limiter.take(`auth:${ip}`, 20, 60_000)) throw new HttpError(429, "rate_limited");
+    if (write && !url.pathname.endsWith("/chunks") && !limiter.take(`write:${ip}`, 120, 60_000)) throw new HttpError(429, "rate_limited");
     for (const [method, pattern, handler, opts = {}] of routes) {
       const match = req.method === method && url.pathname.match(pattern);
       if (!match) continue;
       const type = req.headers["content-type"] ?? "";
-      if (write && !(opts.raw ? /^application\/octet-stream\b/ : /^application\/json\b/).test(type)) throw new HttpError(415, "wrong_type");
-      const user = accounts.session(cookieValue(req));
+      const bodyType = opts.raw ?? /^application\/json\b/;
+      if (write && !bodyType.test(type)) throw new HttpError(415, "wrong_type");
+      const user = await accounts.session(cookieValue(req));
       if (user?.passwordExpired && !opts.expiredOk) throw new HttpError(403, "password_expired");
-      const ctx = { req, res, url, user, body: write && !opts.raw ? await readJson(req) : {} };
-      const out = await handler(ctx, ...match.slice(1));
+      const ctx = { req, res, url, ip, user, body: write && !opts.raw ? await readJson(req, opts.bodyMax) : {} };
+      if (opts.perm) {
+        svc.needUser(ctx);
+        if (!can(user.role, opts.perm)) throw new HttpError(403, "forbidden");
+      }
+      const out = await handler(ctx, ...match.slice(1).map((m) => (m === undefined ? m : decodeURIComponent(m))));
       if (!res.headersSent && out !== undefined) send(res, 200, out, user ? { "set-cookie": sessionCookie(cookieValue(req)) } : {});
       return;
     }
+    if (cfg.staticDir && !url.pathname.startsWith("/api/") && serveStatic(cfg.staticDir, req, res, baseHeaders)) return;
     throw new HttpError(404, "not_found");
   }
 
   const handler = (req, res) => {
-    if (!hostAllowed(req, names)) return send(res, 403, { error: "forbidden" });
+    if (!hostAllowed(req, allowed)) return send(res, 403, { error: "forbidden" });
+    lastHost = req.headers.host;
+    const started = process.hrtime.bigint();
+    res.on("finish", () => {
+      const group = (new URL(req.url, "http://x").pathname.match(/^\/(api\/[a-z]+|[a-z]+)/)?.[1] ?? "static").replace("/", "_");
+      metrics.inc("http_requests_total", { group, status: `${String(res.statusCode)[0]}xx` });
+      if (res.statusCode >= 500) log("warn", "request failed", { method: req.method, group, status: res.statusCode, ms: Number(process.hrtime.bigint() - started) / 1e6 });
+    });
     route(req, res).catch((err) => {
-      if (res.headersSent) return;
+      if (res.headersSent) return res.destroy();
       send(res, err.status ?? 500, { error: err.status ? err.message : "server_error" });
-      if (!err.status) console.error(`yac meet: ${req.method} ${JSON.stringify(new URL(req.url, "http://x").pathname)} failed: ${err.name}`);
+      if (!err.status) reportError(err, { method: req.method, path: new URL(req.url, "http://x").pathname.replace(/[0-9a-f-]{36}|[a-z]{5}-[a-z]{5}|[a-z]{3}-[a-z]{4}-[a-z]{3}/g, ":id") });
     });
   };
 
   const server = createServer(handler);
-  server.on("upgrade", (req, socket, head) => {
-    if (new URL(req.url, "http://x").pathname !== "/ws" || !hostAllowed(req, names) || !originAllowed(req)) {
+  server.on("upgrade", async (req, socket, head) => {
+    const ip = clientIp(req, cfg.trustProxy);
+    if (new URL(req.url, "http://x").pathname !== "/ws" || !hostAllowed(req, allowed) || !originAllowed(req) || !limiter.take(`ws:${ip}`, 30, 60_000)) {
       socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
       return;
     }
-    wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
+    try {
+      const user = await accounts.session(cookieValue(req));
+      wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req, user));
+    } catch (err) {
+      reportError(err, { where: "upgrade" });
+      socket.destroy();
+    }
   });
 
-  await new Promise((resolve) => server.listen(port, host, resolve));
+  async function sweep() {
+    try {
+      await recordings.sweep(clock.now());
+      await audit.sweep(clock.now());
+      await mailer.sweep(clock.now());
+      await billing.renew();
+      for (const id of await orgs.dueForPurge(clock.now())) {
+        await recordings.eraseWhere("org_id", id);
+        await orgs.purge(id);
+        log("info", "org purged after grace period", { org: id });
+      }
+    } catch (err) {
+      reportError(err, { where: "sweep" });
+    }
+  }
+  await sweep();
+  const sweepTimer = setInterval(sweep, SWEEP_MS);
+  sweepTimer.unref();
+
+  await new Promise((resolve) => server.listen(cfg.port, cfg.host, resolve));
+  const port = server.address().port;
+  cfg.port = port;
   return {
-    port: server.address().port,
+    port,
     hub,
     sfu,
+    db,
     accounts,
     recordings,
     store,
+    orgs,
+    billing,
+    audit,
     vault,
+    sweep,
     close: () =>
       new Promise((resolve) => {
+        hub.shutdown();
         hub.close();
+        limiter.close();
         clearInterval(sweepTimer);
-        turn?.stop();
+        relay?.stop();
         sfu.close();
         for (const ws of wss.clients) ws.terminate();
-        server.close(() => resolve());
+        server.close(async () => {
+          if (ownDb) await db.close().catch(() => {});
+          resolve();
+        });
         server.closeAllConnections?.();
       }),
   };

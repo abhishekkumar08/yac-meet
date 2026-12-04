@@ -1,41 +1,46 @@
-import { join } from "node:path";
+/*
+ * Meetings. A meeting belongs to one organization; its code is the shareable link.
+ * Row-level writes only (no whole-file rewrites).
+ */
 import { newCode } from "../shared/codes.js";
-import { openVault } from "./vault.js";
 
-/* ponytail: whole-file sealed JSON rewrite per change; move to node:sqlite if meetings reach the thousands */
-export function openStore(dataDir, vault = openVault(dataDir)) {
-  const file = join(dataDir, "meetings.json");
-  const meetings = new Map(vault.readJson(file, []).map((m) => [m.code, m]));
-  const save = () => vault.writeJson(file, [...meetings.values()]);
-  save();
+const shape = (r) =>
+  r && {
+    code: r.code,
+    orgId: r.org_id,
+    ownerId: r.owner_id,
+    title: r.title,
+    startsAt: r.starts_at ? new Date(r.starts_at).toISOString() : null,
+    personal: r.personal,
+    banned: r.banned ?? [],
+    createdAt: new Date(r.created_at).toISOString(),
+  };
 
+export function openStore(db) {
   return {
-    create({ title, startsAt, ownerId, personal = false }, now = Date.now()) {
+    async create({ orgId, title, startsAt, ownerId, personal = false }, q = db) {
       if (personal) {
-        const existing = [...meetings.values()].find((m) => m.ownerId === ownerId && m.personal);
-        if (existing) return existing;
+        const existing = await q.one("select * from meetings where owner_id = $1 and personal", [ownerId]);
+        if (existing) return shape(existing);
       }
-      let code = newCode();
-      while (meetings.has(code)) code = newCode();
-      const meeting = { code, title, startsAt, ownerId, personal, banned: [], createdAt: new Date(now).toISOString() };
-      meetings.set(code, meeting);
-      save();
-      return meeting;
+      for (;;) {
+        const row = await q.one(
+          "insert into meetings (code, org_id, owner_id, title, starts_at, personal) values ($1, $2, $3, $4, $5, $6) on conflict (code) do nothing returning *",
+          [newCode(), orgId, ownerId, title, startsAt, personal],
+        );
+        if (row) return shape(row);
+      }
     },
-    get: (code) => meetings.get(code) ?? null,
-    ownedBy: (ownerId) => [...meetings.values()].filter((m) => m.ownerId === ownerId),
-    remove(code, ownerId) {
-      const m = meetings.get(code);
-      if (!m || m.ownerId !== ownerId) return false;
-      meetings.delete(code);
-      save();
-      return true;
+    /* Unscoped lookup by code, for the join path only; callers check the org's guest policy. */
+    get: async (code) => (code ? shape(await db.one("select * from meetings where code = $1", [code])) : null),
+    inOrg: async (orgId, code) => (code ? shape(await db.one("select * from meetings where code = $1 and org_id = $2", [code, orgId])) : null),
+    ownedBy: async (orgId, ownerId) => (await db.query("select * from meetings where org_id = $1 and owner_id = $2 order by created_at desc", [orgId, ownerId])).map(shape),
+    count: async (orgId) => (await db.one("select count(*)::int as n from meetings where org_id = $1", [orgId])).n,
+    async remove(orgId, code, ownerId) {
+      return (await db.query("delete from meetings where code = $1 and org_id = $2 and owner_id = $3 returning code", [code, orgId, ownerId])).length > 0;
     },
-    ban(code, clientId) {
-      const m = meetings.get(code);
-      if (!m || m.banned?.includes(clientId)) return;
-      m.banned = [...(m.banned ?? []), clientId];
-      save();
+    async ban(code, clientId) {
+      await db.query("update meetings set banned = banned || $2::jsonb where code = $1 and not banned ? $3", [code, JSON.stringify([clientId]), clientId]);
     },
   };
 }
